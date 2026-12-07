@@ -106,13 +106,6 @@ CREATE TABLE IF NOT EXISTS `' . $this->table . '` (
   }
 
   /**
-   * Plugin deactivation.
-   */
-  public function deactivate(): void
-  {
-  }
-
-  /**
    * Plugin (auto)update: migrates config/defaults and upgrades pre-existing tables to InnoDB/utf8mb4/MEDIUMTEXT.
    */
   public function update($old_version, $new_version, &$errors = array()): void

@@ -3,7 +3,7 @@
 <fieldset>
 	<legend>{'SYNC_METADATA'|@translate}</legend>
 	<div style="float: left;">
-		<img src="{$TN_SRC|escape:'html'}" alt="{'POSTER'|@translate|escape:'html'}" style="border: 2px solid rgb(221, 221, 221);">
+		<img src="{$TN_SRC|escape:'html'}" alt="{'POSTER'|@translate|escape:'html'}" style="border: 2px solid rgb(221, 221, 221);"/>
 	</div>
 	{if not empty($EXIF)}
 		<div style="float: left; margin: auto; padding-left:20px; vertical-align:top;">
@@ -16,8 +16,8 @@
 	{/if}
 	<form action="{$F_ACTION|escape:'html'}" method="post" id="videojs" style="float: left; margin: auto; padding-left:20px; vertical-align:top; text-align:left;">
 		<input type="hidden" name="pwg_token" value="{$PWG_TOKEN|escape:'html'}"/>
-		{$SYNC_OPTIONS}
-		<p><input class="submit" type="submit" value="{'Submit'|@translate|escape:'html'}" name="vjs_sync"></p>
+		{include file=$VJS_SYNC_FIELDS_TPL vjs_prefix='vjs_' vjs_use_range=false vjs_show_overlay_preview=false vjs_show_meta_legend=false vjs_wrap_fieldsets=false}
+		<p><input class="submit" type="submit" value="{'Submit'|@translate|escape:'html'}" name="vjs_sync"/></p>
 	</form>
 
 	<div style="clear: both; padding-top: 5px; border-top: 2px solid rgb(221, 221, 221);">
@@ -64,18 +64,12 @@
 			<strong>{'Angle'|@translate}</strong>
 			<br/>
 			{foreach from=$angles item=angle}
-			<label><input type="radio" name="angle" value="{$angle.value|escape:'html'}"{if $angle.value == $angle_selected} checked="checked"{/if}> {$angle.name|escape:'html'}</label><br>
+			<label><input type="radio" name="angle" value="{$angle.value|escape:'html'}"{if $angle.value == $angle_selected} checked="checked"{/if}/> {$angle.name|escape:'html'}</label><br/>
 			{/foreach}
 		</p>
-		<p style="text-align:left"><input class="submit" type="submit" value="{'Rotate'|@translate|escape:'html'}" name="videojs_rotate"></p>
+		<p style="text-align:left"><input class="submit" type="submit" value="{'Rotate'|@translate|escape:'html'}" name="videojs_rotate"/></p>
 	</form>
 </div>
 </fieldset>
-{footer_script}{literal}
-jQuery('.vjs-delete-extra-form').on('submit', function(e) {
-	var msg = jQuery(this).data('confirm');
-	if (msg && !window.confirm(msg)) {
-		e.preventDefault();
-	}
-});
-{/literal}{/footer_script}
+
+{combine_script id='vjs-admin' load='footer' path="`$VIDEOJS_PATH`assets/vjs-admin.js"}

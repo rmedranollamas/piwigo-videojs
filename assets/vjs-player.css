@@ -1,0 +1,51 @@
+.vjs-player-shell {
+  width: 100%;
+  max-width: min(100%, var(--vjs-max-width, 1280px));
+  margin: 0 auto;
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.vjs-player-shell .vjs-native-html5 {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: min(100%, var(--vjs-deriv-max-width, var(--vjs-max-width, 1280px)));
+  max-height: min(80vh, var(--vjs-max-height, 720px));
+  aspect-ratio: var(--vjs-aspect-ratio, 16 / 9);
+  margin: 0 auto;
+  background: #000;
+  object-fit: contain;
+}
+
+.vjs-player-shell .video-js {
+  width: 100%;
+  max-width: var(--vjs-max-width, 1280px);
+  margin: 0 auto;
+}
+
+.vjs-player-shell .video-js:not(.vjs-fullscreen) {
+  max-height: 80vh;
+}
+
+.vjs-player-shell .video-js .vjs-tech {
+  object-fit: contain;
+}
+
+@media (max-width: 768px) {
+  .vjs-player-shell {
+    max-width: 100vw;
+    max-height: 80vh;
+  }
+}
+
+/* Strictly restore full viewport geometry in fullscreen mode (fixes BUG-CORE-013) */
+.vjs-player-shell .video-js.vjs-fullscreen,
+.vjs-player-shell .video-js.vjs-fullscreen.vjs-fluid {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  padding-top: 0 !important;
+}

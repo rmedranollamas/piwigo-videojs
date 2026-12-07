@@ -599,37 +599,36 @@ final class CoreAndAdminStabilityTest extends TestCase
 
     public function testPlayerTemplatesFixFullscreenSubtitlesLanguageAndHtml5Volume(): void
     {
-        $vjs7 = (string) file_get_contents($this->repoRoot . '/template/vjs-7-player.tpl');
-        $html5 = (string) file_get_contents($this->repoRoot . '/template/html5-player.tpl');
+        $tpl = (string) file_get_contents($this->repoRoot . '/template/vjs-player.tpl');
+        $css = (string) file_get_contents($this->repoRoot . '/assets/vjs-player.css');
+        $js = (string) file_get_contents($this->repoRoot . '/assets/vjs-player.js');
 
-        // 1. Video.js 7 fullscreen reset & scoped .vjs-fluid (BUG-CORE-013)
-        self::assertMatchesRegularExpression('/\.video-js\.vjs-fullscreen\s*\{[^}]*max-width:\s*none\s*!important/s', $vjs7);
-        self::assertMatchesRegularExpression('/\.video-js\.vjs-fullscreen\s*\{[^}]*max-height:\s*none\s*!important/s', $vjs7);
-        self::assertMatchesRegularExpression('/\.video-js\.vjs-fullscreen\s*\{[^}]*height:\s*100%\s*!important/s', $vjs7);
-        self::assertMatchesRegularExpression('/\.video-js\.vjs-fullscreen\s*\{[^}]*padding-top:\s*0\s*!important/s', $vjs7);
-        self::assertStringContainsString('.video-js.vjs-fluid:not(.vjs-fullscreen)', $vjs7);
-        self::assertStringNotContainsString('data-setup=', $vjs7, 'Avoid double initialization with videojs() JS call');
+        // 1. Video.js 7 fullscreen reset & scoped :not(.vjs-fullscreen) (BUG-CORE-013)
+        self::assertMatchesRegularExpression('/\.video-js\.vjs-fullscreen[^{]*\{[^}]*max-width:\s*none\s*!important/s', $css);
+        self::assertMatchesRegularExpression('/\.video-js\.vjs-fullscreen[^{]*\{[^}]*max-height:\s*none\s*!important/s', $css);
+        self::assertMatchesRegularExpression('/\.video-js\.vjs-fullscreen[^{]*\{[^}]*height:\s*100%\s*!important/s', $css);
+        self::assertMatchesRegularExpression('/\.video-js\.vjs-fullscreen[^{]*\{[^}]*padding-top:\s*0\s*!important/s', $css);
+        self::assertStringContainsString('.video-js:not(.vjs-fullscreen)', $css);
+        self::assertStringNotContainsString('data-setup=', $tpl, 'Avoid double initialization with videojs() JS call');
 
-        // 2. Subtitles rendered when {$subtitles} is non-empty, with valid void <track> (no </track>) (BUG-CORE-010)
-        foreach (['vjs-7-player.tpl' => $vjs7, 'html5-player.tpl' => $html5] as $name => $tpl) {
-            self::assertStringContainsString('{if not empty($subtitles)}', $tpl, "{$name} must check \$subtitles");
-            self::assertStringContainsString('<track kind="subtitles"', $tpl, "{$name} must render subtitle <track>");
-            self::assertStringNotContainsString('</track>', $tpl, "{$name} must not emit invalid HTML5 </track>");
-        }
+        // 2. Subtitles rendered when non-empty, with valid void <track> (no </track>) (BUG-CORE-010)
+        self::assertStringContainsString('{if not empty($subtitles)}', $tpl, 'vjs-player.tpl must check $subtitles');
+        self::assertStringContainsString('<track kind="subtitles"', $tpl, 'vjs-player.tpl must render subtitle <track>');
+        self::assertStringNotContainsString('</track>', $tpl, 'vjs-player.tpl must not emit invalid HTML5 </track>');
 
         // 3. Video.js 7 loads ISO language pack & configures language option (BUG-CORE-011)
-        self::assertStringContainsString('video-js-7/lang/{$VIDEOJS_LANG|escape:\'html\'}.js', $vjs7);
-        self::assertStringContainsString('language:', $vjs7);
+        self::assertStringContainsString('video-js-7/lang/', $tpl);
+        self::assertStringContainsString('language:', $js);
 
-        // 4. html5-player.tpl removes invalid width="100%" height="auto" attributes and applies volume (BUG-CORE-022)
-        self::assertStringNotContainsString('width="100%"', $html5);
-        self::assertStringNotContainsString('height="auto"', $html5);
-        self::assertMatchesRegularExpression('/\.video-js\s*\{[^}]*display:\s*block/s', $html5);
-        self::assertMatchesRegularExpression('/\.video-js\s*\{[^}]*width:\s*100%/s', $html5);
-        self::assertMatchesRegularExpression('/\.video-js\s*\{[^}]*height:\s*auto/s', $html5);
-        self::assertStringContainsString('playsinline', $html5);
-        self::assertStringContainsString('.volume', $html5);
-        self::assertStringContainsString('{$volume|string_format:"%.2F"}', $html5);
+        // 4. Native HTML5 removes invalid width="100%" height="auto" attributes and applies volume (BUG-CORE-022)
+        self::assertStringNotContainsString('width="100%"', $tpl);
+        self::assertStringNotContainsString('height="auto"', $tpl);
+        self::assertMatchesRegularExpression('/\.vjs-native-html5\s*\{[^}]*display:\s*block/s', $css);
+        self::assertMatchesRegularExpression('/\.vjs-native-html5\s*\{[^}]*width:\s*100%/s', $css);
+        self::assertMatchesRegularExpression('/\.vjs-native-html5\s*\{[^}]*height:\s*auto/s', $css);
+        self::assertStringContainsString('playsinline', $tpl);
+        self::assertStringContainsString('videoEl.volume', $js);
+        self::assertStringContainsString('player.volume(', $js);
     }
 
     public function testBatchManagerFiltersBySqlVideosRemovesRequiredGuardsEmptyAndMergesPageMessages(): void

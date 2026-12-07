@@ -2,7 +2,7 @@
 /***********************************************
 * File      :   admin_boot.php
 * Project   :   piwigo-videojs
-* Descr     :   Generate the admin panel
+* Descr     :   Thin admin bootstrap registering Batch Manager and photo edit tab hooks
 *
 * Created   :   6.06.2013
 *
@@ -24,48 +24,31 @@
 *
 ************************************************/
 
-// Check whether we are indeed included by Piwigo.
-if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
+if (!defined('PHPWG_ROOT_PATH')) {
+    die('Hacking attempt!');
+}
 
-// Videos definition and helpers, shared with the sync and the upload hook
-include_once(dirname(__FILE__).'/../include/function_common.php');
+require_once dirname(__DIR__) . '/include/autoload.php';
+include_once dirname(__DIR__) . '/include/function_common.php';
+include_once __DIR__ . '/admin_batchmanager.php';
 
-// Batch_manager support
-include_once(dirname(__FILE__).'/admin_batchmanager.php');
+use PiwigoVideoJs\Admin\PhotoEditController;
 
-// Hook to add a photo edit tab in photo edit
 add_event_handler('tabsheet_before_select', 'vjs_add_tab', 55);
+
+/**
+ * Adds the VideoJS tab on photo edit screens for supported video items.
+ *
+ * @param array<string, mixed> $sheets
+ * @param string               $id
+ * @return array<string, mixed>
+ */
 function vjs_add_tab($sheets, $id)
 {
-	if ($id === 'photo')
-	{
-		$pattern_id = defined('PATTERN_ID') ? PATTERN_ID : '/^\d+$/';
-		if (
-			!isset($_GET['image_id'])
-			|| !is_scalar($_GET['image_id'])
-			|| preg_match($pattern_id, (string) $_GET['image_id']) !== 1
-			|| preg_match('/^\d+$/', (string) $_GET['image_id']) !== 1
-		)
-		{
-			return $sheets;
-		}
-
-		$image_id = (int) $_GET['image_id'];
-		$query = 'SELECT id FROM '.IMAGES_TABLE.' WHERE '.SQL_VIDEOS.' AND id = '.$image_id.';';
-		$result = pwg_query($query);
-		if (!pwg_db_num_rows($result)) return $sheets;
-
-		$plugin_dir = basename(dirname(__DIR__));
-		$sheets['videojs'] = array(
-			'caption' => 'VideoJS',
-			'url' => get_root_url().'admin.php?page=plugin&amp;section='.rawurlencode($plugin_dir.'/admin/admin_photo.php').'&amp;image_id='.$image_id,
-			);
-
-		// The VideoJS tab replaces Rotate and Center of Interest for videos;
-		// other tabs (such as Update from Photo Update) are left untouched
-		unset($sheets['coi'], $sheets['rotate']);
-	}
-
-	return $sheets;
+    return PhotoEditController::addPhotoTab(
+        is_array($sheets) ? $sheets : [],
+        (string) $id,
+        $_GET,
+        basename(dirname(__DIR__))
+    );
 }
-?>
