@@ -2,8 +2,7 @@
 /***********************************************
 * File      :   function_caller.php
 * Project   :   piwigo-videojs
-* Descr     :   Delegates external tool execution safely to VjsProcessRunner
-*               via argv-only proc_open without shell interpolation
+* Descr     :   Thin backward-compatible adapter delegating external tool execution to ProcessRunner
 *
 * Created   :   26.12.2023
 *
@@ -28,13 +27,17 @@
 // Check whether we are indeed included by Piwigo.
 if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 
+require_once __DIR__ . '/autoload.php';
 require_once __DIR__ . '/VjsProcessRunner.php';
+
+use PiwigoVideoJs\Security\ProcessResult;
+use PiwigoVideoJs\Security\ProcessRunner;
 
 if (!function_exists('isAvailable')) {
 	/**
 	 * Checks whether a PHP process function is available and not disabled in php.ini.
 	 *
-	 * @param string $func
+	 * @param mixed $func
 	 */
 	function isAvailable($func): bool
 	{
@@ -42,7 +45,7 @@ if (!function_exists('isAvailable')) {
 			return false;
 		}
 		if (strtolower($func) === 'proc_open') {
-			return VjsProcessRunner::isProcOpenAvailable();
+			return ProcessRunner::isProcOpenAvailable();
 		}
 		if (!function_exists($func)) {
 			return false;
@@ -61,18 +64,18 @@ if (!function_exists('isAvailable')) {
 
 if (!function_exists('vjs_run_tool')) {
 	/**
-	 * Runs an allowlisted external binary with an explicit argv list via VjsProcessRunner.
+	 * Runs an allowlisted external binary with an explicit argv list via ProcessRunner.
 	 *
 	 * @param list<string> $args
 	 */
-	function vjs_run_tool(string $tool, string $binaryPath, array $args = [], int $timeoutSeconds = 30): VjsProcessResult
+	function vjs_run_tool(string $tool, string $binaryPath, array $args = [], int $timeoutSeconds = 30): ProcessResult
 	{
 		global $logger;
 
-		$result = VjsProcessRunner::run($tool, $binaryPath, $args, $timeoutSeconds);
+		$result = ProcessRunner::run($tool, $binaryPath, $args, $timeoutSeconds);
 		if (isset($logger) && is_object($logger) && method_exists($logger, 'debug')) {
 			$logger->debug(sprintf(
-				'VjsProcessRunner::run(%s) exit=%d timedOut=%s error=%s',
+				'ProcessRunner::run(%s) exit=%d timedOut=%s error=%s',
 				$tool,
 				$result->exitCode,
 				$result->timedOut ? 'true' : 'false',
@@ -85,11 +88,11 @@ if (!function_exists('vjs_run_tool')) {
 
 if (!function_exists('execCMD')) {
 	/**
-	 * Backward-compatible hardened wrapper around VjsProcessRunner::run().
+	 * Backward-compatible hardened wrapper around ProcessRunner::run().
 	 * Refuses raw shell command strings; callers must supply tool key, binary path, and argv array.
 	 *
-	 * @param string       $tool
-	 * @param ?string      $binaryPath
+	 * @param mixed        $tool
+	 * @param mixed        $binaryPath
 	 * @param list<string> $args
 	 */
 	function execCMD($tool, $binaryPath = null, array $args = [], int $timeoutSeconds = 30): int
@@ -98,7 +101,7 @@ if (!function_exists('execCMD')) {
 
 		if (!is_string($tool) || !is_string($binaryPath) || $binaryPath === '') {
 			if (isset($logger) && is_object($logger) && method_exists($logger, 'debug')) {
-				$logger->debug('execCMD() refused shell-string invocation; use VjsProcessRunner::run() with argv array.');
+				$logger->debug('execCMD() refused shell-string invocation; use ProcessRunner::run() with argv array.');
 			}
 			return -1;
 		}

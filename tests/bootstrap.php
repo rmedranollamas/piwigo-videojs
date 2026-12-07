@@ -14,6 +14,7 @@ if (!defined('VIDEOJS_PATH')) {
 }
 
 require_once $repoRoot . '/vendor/autoload.php';
+require_once $repoRoot . '/include/autoload.php';
 require_once __DIR__ . '/stubs/piwigo.php';
 
 foreach ([

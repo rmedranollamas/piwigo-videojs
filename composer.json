@@ -10,6 +10,11 @@
         "phpunit/phpunit": "^10.5",
         "phpstan/phpstan": "^1.12"
     },
+    "autoload": {
+        "psr-4": {
+            "PiwigoVideoJs\\": "src/"
+        }
+    },
     "autoload-dev": {
         "psr-4": {
             "PiwigoVideoJs\\Tests\\": "tests/"
