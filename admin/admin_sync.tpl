@@ -202,8 +202,8 @@ jQuery(".showInfo").tipTip({
       </li>
       <li>
 		<label><span class="property">{'SYNC_OUTPUT'|@translate} </span></label>
-		<label><input type="radio" name="output" value="jpg" {if $output=="jpg"}checked="checked"{/if}/> JPG</label>
-		<label><input type="radio" name="output" value="png" {if $output=="png"}checked="checked"{/if}/> PNG</label>
+		<label><input type="radio" name="output" value="jpg" {if !isset($output) or $output != "png"}checked="checked"{/if}/> JPG</label>
+		<label><input type="radio" name="output" value="png" {if isset($output) and $output == "png"}checked="checked"{/if}/> PNG</label>
 		<a class="icon-info-circled-1" title="{'SYNC_OUTPUT_DESC'|@translate|escape:'html'}"></a>
       </li>
       <li>

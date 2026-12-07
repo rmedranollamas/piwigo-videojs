@@ -42,7 +42,7 @@ function vjs_get_batch_manager_prefilters($prefilters)
 }
 
 // Hook to perform the filter in the batch mode
-add_event_handler('perform_batch_manager_prefilters', 'vjs_perform_batch_manager_prefilters', 50, 2);
+add_event_handler('perform_batch_manager_prefilters', 'vjs_perform_batch_manager_prefilters', 50);
 function vjs_perform_batch_manager_prefilters($filter_sets, $prefilter)
 {
     if ($prefilter === 'videojs0')
@@ -132,7 +132,7 @@ function vjs_sync_options_html($sync_options, $metadata_title = true, $thumbsize
     <ul>
       <li>
         <label><input type="checkbox" name="vjs_poster" value="1" ' . $poster_checked . '> ' . $e(l10n('SYNC_POSTER')) . '</label>
-        <input type="text" name="vjs_postersec" value="' . $postersec_val . '" size="2" required/>
+        <input type="text" name="vjs_postersec" value="' . $postersec_val . '" size="2"/>
         <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_POSTER_DESC')) . '"></a>
       </li>
       <li>
@@ -155,7 +155,7 @@ function vjs_sync_options_html($sync_options, $metadata_title = true, $thumbsize
     <ul>
       <li>
         <label><input type="checkbox" name="vjs_thumb" value="1" ' . $thumb_checked . '/> ' . $e(l10n('SYNC_THUMBSEC')) . '</label>
-        <input type="text" name="vjs_thumbsec" value="' . $thumbsec_val . '" size="2" required/>
+        <input type="text" name="vjs_thumbsec" value="' . $thumbsec_val . '" size="2"/>
         <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_THUMBSEC_DESC')) . '"></a>
       </li>
       <li>
@@ -164,7 +164,7 @@ function vjs_sync_options_html($sync_options, $metadata_title = true, $thumbsize
       </li>
       <li>
         <label>' . $e(l10n('SYNC_THUMBSIZE')) . '</label>' . ($thumbsize_inline ? '' : '<br/>') . '
-        <input type="text" name="vjs_thumbsize" value="' . $thumbsize_val . '" size="6" placeholder="120x68" required/>
+        <input type="text" name="vjs_thumbsize" value="' . $thumbsize_val . '" size="6" placeholder="120x68"/>
         <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_THUMBSIZE_DESC')) . '"></a>
       </li>
     </ul>
@@ -172,8 +172,8 @@ function vjs_sync_options_html($sync_options, $metadata_title = true, $thumbsize
 }
 
 // Read the sync options submitted by the form built by vjs_sync_options_html(),
-// validate strictly via VjsSyncOptions::fromPost(), and persist as a native array
-function vjs_sync_options_from_post($sync_options, ?array &$warnings = null)
+// validate strictly via VjsSyncOptions::fromPost(), and optionally persist as a native array
+function vjs_sync_options_from_post($sync_options, ?array &$warnings = null, bool $save_defaults = true)
 {
     $base = $sync_options instanceof VjsSyncOptions
         ? $sync_options
@@ -183,14 +183,17 @@ function vjs_sync_options_from_post($sync_options, ?array &$warnings = null)
     $validated = $parsed['options'];
     $warnings = $parsed['warnings'];
 
-    // Update sync options in DB as a native PHP array in simulation mode
-    conf_update_param('vjs_sync', $validated->toPersistedArray(), true);
+    // Update sync options in DB as a native PHP array in simulation mode unless suppressed (BUG-ADMIN-011)
+    if ($save_defaults)
+    {
+        conf_update_param('vjs_sync', $validated->toPersistedArray(), true);
+    }
 
     return $validated->toRuntimeArray();
 }
 
 // Hook to perform the action in global mode
-add_event_handler('element_set_global_action', 'vjs_element_set_global_action', 50, 2);
+add_event_handler('element_set_global_action', 'vjs_element_set_global_action', 50);
 function vjs_element_set_global_action($action, $collection)
 {
     if ($action !== 'videojs')
@@ -198,24 +201,28 @@ function vjs_element_set_global_action($action, $collection)
 
     global $page, $conf, $prefixeTable;
 
-    $ids = array_values(array_filter(array_map('intval', is_array($collection) ? $collection : array()), static function (int $id): bool {
-        return $id > 0;
-    }));
+    $ids = array_values(array_unique(array_filter(
+        array_map('intval', is_array($collection) ? $collection : array()),
+        static function (int $id): bool {
+            return $id > 0;
+        }
+    )));
     if ($ids === array())
     {
         return;
     }
 
+    // Mandatory AND SQL_VIDEOS prevents running FFmpeg/metadata tools on regular JPEG/PNG photos (BUG-ADMIN-001)
     $query = 'SELECT id, file, path, representative_ext'
         . ' FROM ' . IMAGES_TABLE
-        . ' WHERE id IN (' . implode(',', $ids) . ')';
+        . ' WHERE id IN (' . implode(',', $ids) . ') AND ' . SQL_VIDEOS . ';';
 
     // Update sync options if submitted in admin site
     $parseWarnings = array();
     $baseOpts = VjsSyncOptions::fromConfig($conf['vjs_sync'] ?? array());
     if (isset($_POST['submit']))
     {
-        $sync_options = vjs_sync_options_from_post($baseOpts, $parseWarnings);
+        $sync_options = vjs_sync_options_from_post($baseOpts, $parseWarnings, true);
     }
     else
     {
@@ -233,11 +240,17 @@ function vjs_element_set_global_action($action, $collection)
     }
     $syncResult = vjs_run_sync($query, $sync_options, $parseWarnings);
 
+    // Append escaped diagnostics cleanly without overwriting prior Piwigo $page queues (BUG-ADMIN-009)
     $escapeMsg = static function ($m): string {
         return htmlspecialchars((string) $m, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     };
-    $page['errors'] = array_map($escapeMsg, $syncResult['errors']);
-    $page['warnings'] = array_map($escapeMsg, $syncResult['warnings']);
-    $page['infos'] = array_map($escapeMsg, $syncResult['infos']);
+    foreach (array('errors', 'warnings', 'infos') as $channel)
+    {
+        if (!isset($page[$channel]) || !is_array($page[$channel]))
+        {
+            $page[$channel] = array();
+        }
+        $page[$channel] = array_merge($page[$channel], array_map($escapeMsg, $syncResult[$channel]));
+    }
 }
 ?>

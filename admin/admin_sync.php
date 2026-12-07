@@ -66,7 +66,12 @@ if (isset($_POST['submit']) && isset($_POST['postersec']))
             . ($syncOptsObj->subcatsIncluded
                 ? "uppercats REGEXP '(^|,)" . $catId . "(,|$)'"
                 : 'id = ' . $catId);
-        $cat_ids = array_map('intval', array_from_query($catQuery, 'id'));
+        $cat_ids = array_values(array_unique(array_filter(
+            array_map('intval', array_from_query($catQuery, 'id')),
+            static function (int $id): bool {
+                return $id > 0;
+            }
+        )));
         if ($cat_ids !== array())
         {
             $query = 'SELECT DISTINCT i.id, i.file, i.path, i.representative_ext'
@@ -123,9 +128,8 @@ if (isset($_POST['submit']) && isset($_POST['postersec']))
         );
     }
 
-    // Preserve submitted simulate state for post-submit UI render
+    // Reset simulate checkbox back to safe dry-run default after execution (fixes BUG-ADMIN-012)
     $sync_options = $persisted;
-    $sync_options['simulate'] = $syncOptsObj->simulate;
 }
 
 // Send user options result to template

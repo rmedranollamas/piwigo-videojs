@@ -78,16 +78,22 @@ $conf['file_ext'] = array_values(
 );
 
 // Hook on to an event to display videos as standard images
-add_event_handler('render_element_content', 'vjs_render_media', EVENT_HANDLER_PRIORITY_NEUTRAL, 2);
+add_event_handler('render_element_content', 'vjs_render_media', EVENT_HANDLER_PRIORITY_NEUTRAL);
 
 // Hook to display a fallback thumbnail if not defined
-add_event_handler('get_mimetype_location', 'vjs_get_mimetype_icon', EVENT_HANDLER_PRIORITY_NEUTRAL, 2);
+add_event_handler('get_mimetype_location', 'vjs_get_mimetype_icon', EVENT_HANDLER_PRIORITY_NEUTRAL);
 
 // Hook to sync metadata on upload or sync
-add_event_handler('format_exif_data', 'vjs_format_exif_data', EVENT_HANDLER_PRIORITY_NEUTRAL, 3);
+add_event_handler('format_exif_data', 'vjs_format_exif_data', EVENT_HANDLER_PRIORITY_NEUTRAL);
 
 // Hook to display metadata on picture page
 add_event_handler('get_element_metadata_available', 'vjs_metadata_available');
+add_event_handler('loc_end_picture', 'vjs_loc_end_picture');
+
+// Shared helpers and delete hook registered unconditionally so Web API (ws.php) deletions
+// also clean up thumbnails, subtitles, extra sources, and image_videojs rows (PS-008 / BUG-CORE-040)
+include_once dirname(__FILE__) . '/include/function_common.php';
+add_event_handler('begin_delete_elements', 'vjs_begin_delete_elements');
 
 // Refresh metadata, poster and thumbnails when a video is uploaded or replaced
 include_once dirname(__FILE__) . '/include/function_upload.php';
@@ -118,9 +124,314 @@ function vjs_resolve_player_template($configured_player): string
 	return 'html5-player.tpl';
 }
 
+/**
+ * Escapes glob() metacharacters ([ ] * ?) portably across POSIX and Windows.
+ * Fixes BUG-CORE-002 & BUG-ADMIN-005.
+ */
+if (!function_exists('vjs_escape_glob_pattern'))
+{
+	function vjs_escape_glob_pattern(string $pattern): string
+	{
+		return strtr($pattern, array(
+			'[' => '[[]',
+			']' => '[]]',
+			'*' => '[*]',
+			'?' => '[?]',
+		));
+	}
+}
+
+/**
+ * Discovers and numerically sorts VideoJS storyboard thumbnails (`<base>-th_<sec>.(jpg|jpeg|png)`)
+ * using glob metacharacter escaping, basename regex parsing, and usort() (never throws PHP 8 ValueError).
+ * Fixes BUG-CORE-002 & BUG-ADMIN-005.
+ *
+ * @return list<array{second: int|float, source: string, rotate?: int}>
+ */
+if (!function_exists('vjs_find_video_thumbnails'))
+{
+	function vjs_find_video_thumbnails(string $repDir, string $fileBase, string $urlPrefix = '', ?int $rotate = null): array
+	{
+		if ($fileBase === '' || !is_dir($repDir))
+		{
+			return array();
+		}
+
+		$normalizedDir = rtrim($repDir, '/\\');
+		$globPattern = vjs_escape_glob_pattern($normalizedDir . '/' . $fileBase) . '-th_*';
+		$matches = glob($globPattern);
+		if (!is_array($matches) || $matches === array())
+		{
+			return array();
+		}
+
+		$regex = '/^' . preg_quote($fileBase, '/') . '-th_(\d+(?:\.\d+)?)\.(?:jpe?g|png)$/i';
+		$thumbnails = array();
+		foreach ($matches as $filename)
+		{
+			if (!is_file($filename))
+			{
+				continue;
+			}
+			$baseName = basename($filename);
+			if (preg_match($regex, $baseName, $m) !== 1)
+			{
+				continue;
+			}
+			$sec = (strpos($m[1], '.') !== false) ? (float) $m[1] : (int) $m[1];
+			$entry = array(
+				'second' => $sec,
+				'source' => embellish_url($urlPrefix . $filename),
+			);
+			if ($rotate !== null)
+			{
+				$entry['rotate'] = $rotate;
+			}
+			$thumbnails[] = $entry;
+		}
+
+		usort($thumbnails, static function (array $a, array $b): int {
+			$cmp = ((float) $a['second']) <=> ((float) $b['second']);
+			return $cmp !== 0 ? $cmp : strcmp((string) $a['source'], (string) $b['source']);
+		});
+
+		return $thumbnails;
+	}
+}
+
+/**
+ * Converts a Piwigo DB CCW rotation code (0..3) into a CSS clockwise degree angle (0, 90, 180, 270).
+ * Fixes BUG-MISSED-003.
+ */
+if (!function_exists('vjs_piwigo_code_to_css_cw'))
+{
+	function vjs_piwigo_code_to_css_cw(int $code): int
+	{
+		if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php'))
+		{
+			include_once PHPWG_ROOT_PATH . 'admin/include/image.class.php';
+		}
+		if (class_exists('pwg_image') && method_exists('pwg_image', 'get_rotation_angle_from_code'))
+		{
+			$ccw = (int) pwg_image::get_rotation_angle_from_code($code);
+		}
+		else
+		{
+			$normalizedCode = (($code % 4) + 4) % 4;
+			$ccw = $normalizedCode * 90;
+		}
+		return (360 - ((($ccw % 360) + 360) % 360)) % 360;
+	}
+}
+
+/**
+ * Pure sizing & ZoomRotate calculator with strict PHP 8 DivisionByZeroError and TypeError guards.
+ * Fixes BUG-CORE-001, BUG-CORE-004, BUG-CORE-014, BUG-CORE-016, BUG-MISSED-003, PS-014.
+ *
+ * @return array{
+ *   width: int,
+ *   height: int,
+ *   aspect_ratio: float,
+ *   padding_top_percent: float,
+ *   deriv_max_height: int,
+ *   deriv_max_width: int,
+ *   zoomrotate: array<string, int|float>
+ * }
+ */
+if (!function_exists('vjs_compute_player_dimensions'))
+{
+	function vjs_compute_player_dimensions(
+		$rawWidth,
+		$rawHeight,
+		$confMaxHeight = 720,
+		$userMaxHeight = null,
+		$userMaxWidth = null,
+		bool $upscale = false,
+		bool $zoomrotateEnabled = false,
+		$rotationCode = null
+	): array {
+		$maxHeight = (is_numeric($confMaxHeight) && (int) $confMaxHeight > 0)
+			? (int) $confMaxHeight
+			: 720;
+		if (is_numeric($userMaxHeight) && (int) $userMaxHeight > 0)
+		{
+			$maxHeight = (int) $userMaxHeight;
+		}
+		$maxWidth = (is_numeric($userMaxWidth) && (int) $userMaxWidth > 0)
+			? (int) $userMaxWidth
+			: 0;
+
+		$width = is_numeric($rawWidth) ? (int) $rawWidth : 0;
+		$height = is_numeric($rawHeight) ? (int) $rawHeight : 0;
+		if ($width <= 0 || $height <= 0)
+		{
+			$height = 480;
+			$width = (int) round(16 * 480 / 9, 0);
+		}
+
+		$aspectRatio = $width / $height;
+
+		if ($height > $maxHeight)
+		{
+			$height = $maxHeight;
+			$width = max(1, (int) round($aspectRatio * $maxHeight, 0));
+		}
+
+		if ($upscale && $height < $maxHeight)
+		{
+			$height = $maxHeight;
+			$width = max(1, (int) round($aspectRatio * $maxHeight, 0));
+		}
+
+		if ($maxWidth > 0 && $width > $maxWidth)
+		{
+			$width = $maxWidth;
+			$height = max(1, (int) round($maxWidth / $aspectRatio, 0));
+		}
+
+		// ZoomRotate: convert Piwigo CCW DB code to CSS CW angle; swap W/H ONLY for 90°/270°
+		$zoomrotate = array();
+		if ($zoomrotateEnabled && $rotationCode !== null && $rotationCode !== '' && is_numeric($rotationCode))
+		{
+			$cssRotateCw = vjs_piwigo_code_to_css_cw((int) $rotationCode);
+			if ($cssRotateCw !== 0)
+			{
+				$isQuarterTurn = ($cssRotateCw === 90 || $cssRotateCw === 270);
+				$zoom = $isQuarterTurn
+					? round(max($width, $height) / max(1, min($width, $height)), 2)
+					: 1.0;
+				$zoomrotate = array(
+					'rotate' => $cssRotateCw,
+					'zoom'   => $zoom,
+				);
+				if ($isQuarterTurn)
+				{
+					list($width, $height) = array($height, $width);
+					$aspectRatio = $width / max(1, $height);
+					if ($height > $maxHeight)
+					{
+						$height = $maxHeight;
+						$width = max(1, (int) round($aspectRatio * $maxHeight, 0));
+					}
+					if ($maxWidth > 0 && $width > $maxWidth)
+					{
+						$width = $maxWidth;
+						$height = max(1, (int) round($maxWidth / $aspectRatio, 0));
+					}
+				}
+			}
+		}
+
+		$aspectRatio = $width / max(1, $height);
+		$paddingTopPercent = round(($height / max(1, $width)) * 100.0, 2);
+		$derivMaxHeight = 480;
+		$derivMaxWidth = max(1, (int) round($aspectRatio * $derivMaxHeight, 0));
+
+		return array(
+			'width'               => $width,
+			'height'              => $height,
+			'aspect_ratio'        => $aspectRatio,
+			'padding_top_percent' => $paddingTopPercent,
+			'deriv_max_height'    => $derivMaxHeight,
+			'deriv_max_width'     => $derivMaxWidth,
+			'zoomrotate'          => $zoomrotate,
+		);
+	}
+}
+
+/**
+ * Loads and normalizes VideoJS metadata from `{prefix}image_videojs` for display.
+ *
+ * @return array<string, mixed>
+ */
+function vjs_load_video_metadata(int $imageId, bool $stringifyValues = false): array
+{
+	global $prefixeTable;
+
+	if ($imageId <= 0)
+	{
+		return array();
+	}
+
+	$tablePrefix = isset($prefixeTable) && is_string($prefixeTable) ? $prefixeTable : '';
+	$query = 'SELECT * FROM ' . $tablePrefix . 'image_videojs WHERE `id`=' . $imageId . ';';
+	$result = pwg_query($query);
+	$videojs_metadata = pwg_db_fetch_assoc($result);
+	if (!is_array($videojs_metadata) || !isset($videojs_metadata['metadata']))
+	{
+		return array();
+	}
+
+	$decoded = VjsMetadataCodec::decode($videojs_metadata['metadata']);
+	if ($decoded === array())
+	{
+		return array();
+	}
+
+	$meta = array();
+	foreach ($decoded as $k => $v)
+	{
+		if ($stringifyValues)
+		{
+			if (is_array($v))
+			{
+				$meta[(string) $k] = VjsMetadataCodec::encode($v);
+			}
+			elseif (is_scalar($v) || $v === null)
+			{
+				$meta[(string) $k] = (string) $v;
+			}
+		}
+		else
+		{
+			$meta[(string) $k] = $v;
+		}
+	}
+
+	// Normalize Resolution casing consistently across public and admin views (BUG-MISSED-004)
+	if (
+		isset($meta['width'], $meta['height'])
+		&& is_numeric($meta['width'])
+		&& is_numeric($meta['height'])
+		&& (int) $meta['width'] > 0
+		&& (int) $meta['height'] > 0
+	)
+	{
+		$meta['Resolution'] = $meta['width'] . 'x' . $meta['height'];
+		unset($meta['resolution']);
+	}
+	elseif (isset($meta['resolution']) && !isset($meta['Resolution']))
+	{
+		$meta['Resolution'] = $meta['resolution'];
+		unset($meta['resolution']);
+	}
+
+	if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php'))
+	{
+		include_once PHPWG_ROOT_PATH . 'admin/include/image.class.php';
+	}
+	if (isset($meta['rotation']) && is_numeric($meta['rotation']) && class_exists('pwg_image'))
+	{
+		$rotCode = (int) $meta['rotation'];
+		$rotAngle = ($rotCode >= 0 && $rotCode <= 3)
+			? (int) (pwg_image::get_rotation_angle_from_code($rotCode) ?? 0)
+			: 0;
+		$meta['rotation'] = $rotAngle . '°';
+	}
+
+	ksort($meta);
+	return $meta;
+}
+
 function vjs_format_exif_data($exif, $filename, $map)
 {
-	global $conf, $picture, $prefixeTable;
+	global $conf, $picture;
+
+	$vjsConf = VjsMetadataCodec::decodeConfig($conf['vjs_conf'] ?? null, array('metadata' => true));
+	if (empty($vjsConf['metadata']))
+	{
+		return $exif;
+	}
 
 	// Do nothing if the current picture is actually an image
 	if (!isset($picture['current']) || !is_array($picture['current']) || !isset($picture['current']['path']))
@@ -151,25 +462,38 @@ function vjs_format_exif_data($exif, $filename, $map)
 		return $exif;
 	}
 
-	$query = 'SELECT * FROM ' . $prefixeTable . 'image_videojs WHERE `id`=' . $image_id . ';';
-	$result = pwg_query($query);
-	$videojs_metadata = pwg_db_fetch_assoc($result);
-	if (is_array($exif) && is_array($videojs_metadata) && isset($videojs_metadata['metadata']))
+	$video_metadata = vjs_load_video_metadata($image_id, false);
+	if ($video_metadata !== array())
 	{
-		$video_metadata = VjsMetadataCodec::decode($videojs_metadata['metadata']);
+		// Handle $exif === null / false on PNG, GIF, or posterless videos (BUG-CORE-006)
+		if (!is_array($exif))
+		{
+			$exif = array();
+		}
 		$exif = array_merge($exif, $video_metadata);
-		// Add human readable strings
-		if (isset($exif['width']) && isset($exif['height']))
+		if (
+			isset($exif['width'], $exif['height'])
+			&& is_numeric($exif['width'])
+			&& is_numeric($exif['height'])
+			&& (int) $exif['width'] > 0
+			&& (int) $exif['height'] > 0
+		)
 		{
-			$exif['resolution'] = $exif['width'] . 'x' . $exif['height'];
+			$exif['Resolution'] = $exif['width'] . 'x' . $exif['height'];
+			unset($exif['resolution']);
 		}
-		if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php'))
+		elseif (isset($exif['resolution']) && !isset($exif['Resolution']))
 		{
-			include_once(PHPWG_ROOT_PATH . 'admin/include/image.class.php');
+			$exif['Resolution'] = $exif['resolution'];
+			unset($exif['resolution']);
 		}
-		if (isset($exif['rotation']) && class_exists('pwg_image'))
+		if (isset($exif['rotation']) && is_numeric($exif['rotation']) && class_exists('pwg_image'))
 		{
-			$exif['rotation'] = pwg_image::get_rotation_angle_from_code($exif['rotation']) . '°';
+			$rotCode = (int) $exif['rotation'];
+			$rotAngle = ($rotCode >= 0 && $rotCode <= 3)
+				? (int) (pwg_image::get_rotation_angle_from_code($rotCode) ?? 0)
+				: 0;
+			$exif['rotation'] = $rotAngle . '°';
 		}
 		ksort($exif);
 	}
@@ -177,27 +501,180 @@ function vjs_format_exif_data($exif, $filename, $map)
 	return $exif;
 }
 
-function vjs_metadata_available($show_metadata, $element_path)
+/**
+ * Checks whether VideoJS metadata is enabled and available for a video item;
+ * never overrides Piwigo's default setting for regular photos or other non-video items.
+ * Fixes BUG-CORE-007.
+ */
+function vjs_metadata_available($show_metadata, $element_info = null)
 {
-	return 1;
+	global $conf, $prefixeTable;
+
+	$path = '';
+	$imageId = 0;
+	if (is_array($element_info))
+	{
+		if (
+			isset($element_info['src_image'])
+			&& is_object($element_info['src_image'])
+			&& method_exists($element_info['src_image'], 'is_original')
+			&& $element_info['src_image']->is_original()
+		)
+		{
+			return $show_metadata;
+		}
+		$path = isset($element_info['path']) ? (string) $element_info['path'] : '';
+		$imageId = isset($element_info['id']) && is_numeric($element_info['id']) ? (int) $element_info['id'] : 0;
+	}
+	elseif (is_string($element_info))
+	{
+		$path = $element_info;
+		if (isset($GLOBALS['picture']['current']['id']) && is_numeric($GLOBALS['picture']['current']['id']))
+		{
+			$imageId = (int) $GLOBALS['picture']['current']['id'];
+		}
+	}
+	else
+	{
+		return $show_metadata;
+	}
+
+	if ($path === '' || !vjs_valid_extension(get_extension($path)))
+	{
+		return $show_metadata;
+	}
+
+	$vjsConf = VjsMetadataCodec::decodeConfig($conf['vjs_conf'] ?? null, array('metadata' => true));
+	if (empty($vjsConf['metadata']))
+	{
+		return false;
+	}
+
+	if (is_array($conf) && array_key_exists('show_exif', $conf) && empty($conf['show_exif']))
+	{
+		return false;
+	}
+
+	if ($imageId <= 0)
+	{
+		return false;
+	}
+
+	$tablePrefix = isset($prefixeTable) && is_string($prefixeTable) ? $prefixeTable : '';
+	$query = 'SELECT `id` FROM ' . $tablePrefix . "image_videojs WHERE `id`=" . $imageId
+		. " AND `metadata` IS NOT NULL AND `metadata` != '' LIMIT 1;";
+	$result = pwg_query($query);
+	return pwg_db_num_rows($result) > 0;
+}
+
+/**
+ * Injects full VideoJS metadata into the public picture page on `?metadata`,
+ * independent of Piwigo's narrow `$conf['show_exif_fields']` whitelist and PHP's `exif` extension.
+ * Escapes all keys & values for Piwigo's raw `$meta.LINES` template rendering and omits internal warning/error keys.
+ * Fixes BUG-MISSED-004.
+ */
+function vjs_loc_end_picture(): void
+{
+	global $conf, $picture, $template;
+
+	if (!isset($_GET['metadata']))
+	{
+		return;
+	}
+
+	$vjsConf = VjsMetadataCodec::decodeConfig($conf['vjs_conf'] ?? null, array('metadata' => true));
+	if (empty($vjsConf['metadata']))
+	{
+		return;
+	}
+
+	if (is_array($conf) && array_key_exists('show_exif', $conf) && empty($conf['show_exif']))
+	{
+		return;
+	}
+
+	if (!isset($picture['current']) || !is_array($picture['current']) || !isset($picture['current']['path']))
+	{
+		return;
+	}
+
+	if (
+		isset($picture['current']['src_image'])
+		&& is_object($picture['current']['src_image'])
+		&& method_exists($picture['current']['src_image'], 'is_original')
+		&& $picture['current']['src_image']->is_original()
+	)
+	{
+		return;
+	}
+
+	if (!vjs_valid_extension(get_extension((string) $picture['current']['path'])))
+	{
+		return;
+	}
+
+	$imageId = isset($picture['current']['id']) && is_numeric($picture['current']['id'])
+		? (int) $picture['current']['id']
+		: 0;
+	if ($imageId <= 0)
+	{
+		return;
+	}
+
+	$rawLines = vjs_load_video_metadata($imageId, true);
+	$escapedLines = array();
+	foreach ($rawLines as $metaKey => $metaVal)
+	{
+		$keyStr = (string) $metaKey;
+		if (in_array(strtolower($keyStr), array('warning', 'error'), true))
+		{
+			continue;
+		}
+		$safeKey = htmlspecialchars($keyStr, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+		$safeVal = htmlspecialchars((string) $metaVal, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+		$escapedLines[$safeKey] = $safeVal;
+	}
+	if ($escapedLines !== array() && isset($template) && is_object($template) && method_exists($template, 'append'))
+	{
+		$template->append(
+			'metadata',
+			array(
+				'TITLE' => l10n('VideoJS Metadata'),
+				'LINES' => $escapedLines,
+			)
+		);
+	}
 }
 
 function vjs_render_media($content, $element_info = null)
 {
-	global $template, $picture, $page, $conf, $user, $refresh;
+	global $template, $page, $conf, $user, $refresh;
 
-	$current = null;
-	if (isset($picture) && is_array($picture) && isset($picture['current']) && is_array($picture['current']))
+	if (!empty($content))
 	{
-		$current = $picture['current'];
+		return $content;
+	}
+
+	// Never shadow $element_info with global $picture (BUG-CORE-005);
+	// only fall back to $GLOBALS['picture']['current'] when $element_info was not passed.
+	$current = null;
+	if (is_array($element_info) && isset($element_info['path']))
+	{
+		$current = $element_info;
 	}
 	elseif (is_array($element_info) && isset($element_info['current']) && is_array($element_info['current']))
 	{
 		$current = $element_info['current'];
 	}
-	elseif (is_array($element_info) && isset($element_info['path']))
+	elseif (
+		$element_info === null
+		&& isset($GLOBALS['picture'])
+		&& is_array($GLOBALS['picture'])
+		&& isset($GLOBALS['picture']['current'])
+		&& is_array($GLOBALS['picture']['current'])
+	)
 	{
-		$current = $element_info;
+		$current = $GLOBALS['picture']['current'];
 	}
 
 	if ($current === null || !isset($current['path']))
@@ -225,43 +702,24 @@ function vjs_render_media($content, $element_info = null)
 	}
 
 	$vjsConf = isset($conf['vjs_conf']) ? VjsMetadataCodec::decode($conf['vjs_conf']) : array();
-
-	// In case we handle a large video, define MAX_HEIGHT to limit the display size
-	$MAX_HEIGHT = (isset($vjsConf['max_height']) && is_numeric($vjsConf['max_height']) && (int) $vjsConf['max_height'] > 0)
-		? (int) $vjsConf['max_height']
-		: 480;
-	if (isset($user['maxheight']) && $user['maxheight'] !== '' && is_numeric($user['maxheight']) && (int) $user['maxheight'] > 0)
-	{
-		$MAX_HEIGHT = (int) $user['maxheight'];
-	}
-
 	$extension = vjs_get_mimetype_from_ext($rawExt);
-
-	// Video file -- Guess resolution based on height
-	$width = isset($current['width']) ? (int) $current['width'] : 0;
-	$height = isset($current['height']) ? (int) $current['height'] : 0;
-	if ($width <= 0 || $height <= 0)
-	{
-		// Fallback to default 16/9 resolution
-		$height = 480;
-		$width  = (int) round(16 * 480 / 9, 0);
-	}
-
-	// Resize if video is too high
-	$ratio = $width / $height;
-	if ($height > $MAX_HEIGHT)
-	{
-		$height = $MAX_HEIGHT;
-		$width  = (int) round($ratio * $MAX_HEIGHT, 0);
-	}
-
-	// Upscale if video is too small
 	$upscale = isset($vjsConf['upscale']) ? strbool($vjsConf['upscale']) : false;
-	if ($upscale && $height < $MAX_HEIGHT)
-	{
-		$height = $MAX_HEIGHT;
-		$width  = (int) round($ratio * $MAX_HEIGHT, 0);
-	}
+	$zoomrotate_plugin = isset($vjsConf['plugins']['zoomrotate']) ? strbool($vjsConf['plugins']['zoomrotate']) : false;
+
+	$dims = vjs_compute_player_dimensions(
+		$current['width'] ?? 0,
+		$current['height'] ?? 0,
+		$vjsConf['max_height'] ?? 720,
+		$user['maxheight'] ?? null,
+		$user['maxwidth'] ?? null,
+		$upscale,
+		$zoomrotate_plugin,
+		$current['rotation'] ?? null
+	);
+	$width = $dims['width'];
+	$height = $dims['height'];
+	$ratioPct = $dims['padding_top_percent'];
+	$zoomrotate = $dims['zoomrotate'];
 
 	// Load parameters, fallback to strict safe defaults if unset or invalid
 	$available_skins = array(
@@ -285,6 +743,7 @@ function vjs_render_media($content, $element_info = null)
 		: 1.0;
 	$languageRaw = (isset($vjsConf['language']) && is_string($vjsConf['language'])) ? $vjsConf['language'] : 'en';
 	$language = (preg_match('/^[a-z]{2}(?:-[A-Za-z]{2,4})?$/', $languageRaw) === 1) ? $languageRaw : 'en';
+	$languageExists = ($language !== 'en' && is_file(dirname(__FILE__) . '/video-js-7/lang/' . $language . '.js'));
 	$player = vjs_resolve_player_template($vjsConf['player'] ?? 'html5-player.tpl');
 
 	// Slideshow: launch video automatically
@@ -404,7 +863,7 @@ function vjs_render_media($content, $element_info = null)
 		}
 	}
 
-	// Deterministic MP4-first sorting by MIME priority
+	// Deterministic MP4-first sorting by MIME priority (BUG-CORE-017)
 	if (count($videos) > 1)
 	{
 		$mimeRank = static function (string $mime): int {
@@ -421,88 +880,39 @@ function vjs_render_media($content, $element_info = null)
 		});
 	}
 
-	/* Try to find WebVTT (only emit direct path when original_url_protection is OFF) */
+	/* Try to find WebVTT (only emit direct path when original_url_protection is OFF; supports .vtt and .VTT) */
 	$subtitles = null;
-	$subtitle_track = null;
 	if (!$isProtected && !url_is_remote($currentPath))
 	{
-		$vttFile = $file_dir . '/pwg_representative/' . $file_base . '.vtt';
-		if (file_exists($vttFile))
+		foreach (array('vtt', 'VTT') as $vttExt)
 		{
-			$vttUrl = embellish_url($rootUrl . $vttFile);
-			$subtitle_track = array(
-				'src'     => $vttUrl,
-				'srclang' => $language,
-				'label'   => 'English',
-			);
-			$subtitles = '<track kind="subtitles" src="'
-				. htmlspecialchars($vttUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
-				. '" srclang="'
-				. htmlspecialchars($language, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
-				. '" label="English"></track>';
+			$vttFile = $file_dir . '/pwg_representative/' . $file_base . '.' . $vttExt;
+			if (is_file($vttFile))
+			{
+				$subtitles = array(
+					'src'     => embellish_url($rootUrl . $vttFile),
+					'srclang' => $language,
+					'label'   => strtoupper($language),
+				);
+				break;
+			}
 		}
 	}
 
-	/* Thumbnail videojs plugin */
+	/* Thumbnail videojs plugin (glob-escaped + regex-parsed + usort; fixes BUG-CORE-002) */
 	$thumbnails_plugin = isset($vjsConf['plugins']['thumbnails']) ? strbool($vjsConf['plugins']['thumbnails']) : false;
 	$thumbnails = array();
 	if ($thumbnails_plugin && !$isProtected && !url_is_remote($currentPath))
 	{
-		$filematch = $file_dir . '/pwg_representative/' . $file_base . '-th_*';
-		$matches = glob($filematch);
-
-		if (is_array($matches) && !empty($matches))
-		{
-			if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php'))
-			{
-				include_once(PHPWG_ROOT_PATH . 'admin/include/image.class.php');
-			}
-			$rotate = class_exists('pwg_image')
-				? pwg_image::get_rotation_angle_from_code($current['rotation'] ?? 0)
-				: 0;
-			$sort = array();
-			foreach ($matches as $filename)
-			{
-				$ext = explode('-th_', $filename);
-				if (!isset($ext[1]))
-				{
-					continue;
-				}
-				$second = explode('.', $ext[1]);
-				$secVal = (int) $second[0];
-				$thumbnails[] = array(
-					'second' => $secVal,
-					'source' => embellish_url($rootUrl . $filename),
-					'rotate' => (int) $rotate,
-				);
-				$sort['second'][] = $secVal;
-			}
-			if (!empty($sort['second']))
-			{
-				array_multisort($sort['second'], SORT_ASC, $thumbnails);
-			}
-		}
-	}
-
-	/* ZoomRotate videojs plugin */
-	$zoomrotate_plugin = isset($vjsConf['plugins']['zoomrotate']) ? strbool($vjsConf['plugins']['zoomrotate']) : false;
-	$zoomrotate = array();
-	if ($zoomrotate_plugin && isset($current['rotation']) && $current['rotation'] !== null)
-	{
-		if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php'))
-		{
-			include_once(PHPWG_ROOT_PATH . 'admin/include/image.class.php');
-		}
-		$rotate = class_exists('pwg_image')
-			? (int) pwg_image::get_rotation_angle_from_code($current['rotation'])
+		$thumbRotate = isset($current['rotation']) && is_numeric($current['rotation'])
+			? vjs_piwigo_code_to_css_cw((int) $current['rotation'])
 			: 0;
-		$zoomrotate = array(
-			'rotate' => $rotate,
-			'zoom'   => round($width / $height, 1, PHP_ROUND_HALF_DOWN),
+		$thumbnails = vjs_find_video_thumbnails(
+			$file_dir . '/pwg_representative',
+			$file_base,
+			$rootUrl,
+			$thumbRotate
 		);
-		$tmp_width = $width;
-		$width = $height;
-		$height = $tmp_width;
 	}
 
 	/* Watermark videojs plugin — uses Piwigo typed ImageStdParams::get_watermark() */
@@ -545,12 +955,9 @@ function vjs_render_media($content, $element_info = null)
 		array('vjs_content' => dirname(__FILE__) . '/template/' . $player)
 	);
 
-	// Compute aspect ratio percentage
-	$ratioPct = ($width > 0) ? round($height / $width * 100, 2) : 56.25;
-
 	// Get max-height and max-width from the picture derivative settings of the current session
-	$deriv_max_height = 480;
-	$deriv_max_width  = (int) round($ratio * 480, 0);
+	$deriv_max_height = $dims['deriv_max_height'];
+	$deriv_max_width = $dims['deriv_max_width'];
 	if (
 		function_exists('pwg_get_session_var')
 		&& class_exists('ImageStdParams')
@@ -569,28 +976,30 @@ function vjs_render_media($content, $element_info = null)
 	// Assign the template variables using get_root_url() . VIDEOJS_PATH (fixes SEC-WEB-009)
 	$template->assign(
 		array(
-			'VIDEOJS_POSTER_URL' => $posterUrl,
-			'VIDEOJS_PATH'       => embellish_url($rootUrl . VIDEOJS_PATH),
-			'WIDTH'              => (int) $width,
-			'HEIGHT'             => (int) $height,
-			'RATIO'              => (float) $ratioPct,
-			'OPTIONS'            => $options,
-			'VJS_CONTROLS'       => $controls,
-			'VJS_AUTOPLAY'       => $autoplay,
-			'VJS_LOOP'           => $loop,
-			'VJS_PRELOAD'        => $preload,
-			'VIDEOJS_SKIN'       => $skin,
-			'VIDEOJS_SKINCSS'    => $skincss,
-			'VIDEOJS_CUSTOMCSS'  => $customcss,
-			'volume'             => (float) $volume,
-			'subtitles'          => $subtitles,
-			'subtitle_track'     => $subtitle_track,
-			'thumbnails'         => $thumbnails,
-			'zoomrotate'         => $zoomrotate,
-			'watermark'          => $watermark,
-			'videos'             => $videos,
-			'DERIV_MAX_HEIGHT'   => (int) $deriv_max_height,
-			'DERIV_MAX_WIDTH'    => (int) $deriv_max_width,
+			'VIDEOJS_POSTER_URL'  => $posterUrl,
+			'VIDEOJS_PATH'        => embellish_url($rootUrl . VIDEOJS_PATH),
+			'VIDEOJS_LANG'        => $language,
+			'VIDEOJS_LANG_EXISTS' => $languageExists,
+			'WIDTH'               => (int) $width,
+			'HEIGHT'              => (int) $height,
+			'RATIO'               => (float) $ratioPct,
+			'OPTIONS'             => $options,
+			'VJS_CONTROLS'        => $controls,
+			'VJS_AUTOPLAY'        => $autoplay,
+			'VJS_LOOP'            => $loop,
+			'VJS_PRELOAD'         => $preload,
+			'VIDEOJS_SKIN'        => $skin,
+			'VIDEOJS_SKINCSS'     => $skincss,
+			'VIDEOJS_CUSTOMCSS'   => $customcss,
+			'volume'              => (float) $volume,
+			'subtitles'           => $subtitles,
+			'subtitle_track'      => $subtitles,
+			'thumbnails'          => $thumbnails,
+			'zoomrotate'          => $zoomrotate,
+			'watermark'           => $watermark,
+			'videos'              => $videos,
+			'DERIV_MAX_HEIGHT'    => (int) $deriv_max_height,
+			'DERIV_MAX_WIDTH'     => (int) $deriv_max_width,
 		)
 	);
 
@@ -601,11 +1010,12 @@ function vjs_render_media($content, $element_info = null)
 
 function vjs_get_mimetype_icon($location, $element_info)
 {
-	if (in_array($element_info, array('ogg', 'ogv', 'mp4', 'm4v', 'webm', 'webmv', 'strm'), true))
+	$ext = is_scalar($element_info) ? strtolower((string) $element_info) : '';
+	if (in_array($ext, array('ogg', 'ogv', 'mp4', 'm4v', 'webm', 'webmv', 'strm'), true))
 	{
 		$location = 'plugins/'
 			. basename(dirname(__FILE__))
-			. '/mimetypes/' . $element_info . '.png';
+			. '/mimetypes/' . $ext . '.png';
 	}
 	return $location;
 }

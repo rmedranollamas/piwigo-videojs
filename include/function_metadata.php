@@ -27,8 +27,40 @@
 // Check whether we are indeed included by Piwigo.
 if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 
+/* Recursively collects trimmed non-empty scalar strings from nested arrays or SimpleXMLElements. */
+if (!function_exists('vjs_collect_scalar_strings')) {
+	function vjs_collect_scalar_strings($value, array &$out): void {
+		if ($value instanceof SimpleXMLElement)
+		{
+			$text = trim((string)$value);
+			if ($text !== '')
+			{
+				$out[] = $text;
+			}
+			return;
+		}
+		if (is_array($value))
+		{
+			foreach ($value as $item)
+			{
+				vjs_collect_scalar_strings($item, $out);
+			}
+			return;
+		}
+		if (is_scalar($value) && !is_bool($value))
+		{
+			$text = trim((string)$value);
+			if ($text !== '')
+			{
+				$out[] = $text;
+			}
+		}
+	}
+}
+
 /* Returns the first non-empty value found in $source (array or SimpleXMLElement)
- * for the given key names, as a trimmed string. Array values are joined with ', '. */
+ * for the given key names, as a trimmed string. Nested array values and repeated
+ * XML child elements are joined with ', '. */
 function vjs_first_text($source, $names) {
 	if (!is_array($source) && !($source instanceof SimpleXMLElement))
 	{
@@ -36,32 +68,39 @@ function vjs_first_text($source, $names) {
 	}
 	foreach ($names as $name)
 	{
-		/* MediaInfo (SimpleXMLElement) stores its fields as child elements */
-		if ($source instanceof SimpleXMLElement and isset($source->{$name}))
+		$parts = array();
+		if ($source instanceof SimpleXMLElement)
 		{
-			$value = $source->{$name};
+			/* MediaInfo (SimpleXMLElement) stores its fields as child elements (or under <extra>) */
+			$nodes = null;
+			if (isset($source->{$name}))
+			{
+				$nodes = $source->{$name};
+			}
+			elseif (isset($source->extra) && isset($source->extra->{$name}))
+			{
+				$nodes = $source->extra->{$name};
+			}
+			if ($nodes !== null)
+			{
+				foreach ($nodes as $node)
+				{
+					vjs_collect_scalar_strings($node, $parts);
+				}
+			}
 		}
-		else if (isset($source[$name]))
+		elseif (array_key_exists($name, $source))
 		{
-			$value = $source[$name];
+			vjs_collect_scalar_strings($source[$name], $parts);
 		}
 		else
 		{
 			continue;
 		}
-		if (is_array($value))
+
+		if (count($parts) > 0)
 		{
-			$scalars = array_filter($value, 'is_scalar');
-			$value = implode(', ', array_filter(array_map('strval', $scalars), 'strlen'));
-		}
-		else if (!is_scalar($value) && !($value instanceof SimpleXMLElement))
-		{
-			continue;
-		}
-		$value = trim((string)$value);
-		if (strlen($value) > 0)
-		{
-			return $value;
+			return implode(', ', $parts);
 		}
 	}
 	return '';
@@ -97,14 +136,255 @@ function vjs_clean_keywords($keywords) {
 	return implode(', ', $list);
 }
 
+if (!function_exists('vjs_parse_rational')) {
+	/**
+	 * Safely parses a scalar number or rational string ("num/den", e.g. "30000/1001" or "1/600")
+	 * into a finite float without ever triggering DivisionByZeroError.
+	 */
+	function vjs_parse_rational(string|int|float $raw): ?float
+	{
+		if (is_int($raw) || is_float($raw)) {
+			$val = (float) $raw;
+			if (!is_finite($val)) {
+				return null;
+			}
+			return $val == 0.0 ? 0.0 : $val;
+		}
+
+		$s = trim($raw);
+		if ($s === '') {
+			return null;
+		}
+
+		if (preg_match('/^([+-]?\d+(?:\.\d+)?)\s*\/\s*([+-]?\d+(?:\.\d+)?)$/', $s, $m)) {
+			$num = (float) $m[1];
+			$den = (float) $m[2];
+			if ($den == 0.0 || !is_finite($num) || !is_finite($den)) {
+				return null;
+			}
+			$val = $num / $den;
+			if (!is_finite($val)) {
+				return null;
+			}
+			return $val == 0.0 ? 0.0 : $val;
+		}
+
+		if (is_numeric($s)) {
+			$val = (float) $s;
+			if (!is_finite($val)) {
+				return null;
+			}
+			return $val == 0.0 ? 0.0 : $val;
+		}
+
+		return null;
+	}
+}
+
+if (!function_exists('vjs_normalize_rotation_to_piwigo_ccw')) {
+	/**
+	 * Normalizes a clockwise or counter-clockwise rotation angle into Piwigo's native
+	 * counter-clockwise (CCW) rotation code matching pwg_image::get_rotation_angle_from_code():
+	 *   - code 0 => 0°   (upright; 0° CW / 0° CCW)
+	 *   - code 1 => 90°  CCW (270° CW / +90° FFprobe Display Matrix)
+	 *   - code 2 => 180° CCW (180° CW / +-180° FFprobe Display Matrix)
+	 *   - code 3 => 270° CCW (90° CW  / -90° FFprobe Display Matrix)
+	 *
+	 * @param float $angle       Raw angle in degrees.
+	 * @param bool  $isClockwise True for CW sources (ExifTool, MediaInfo, FFprobe tags.rotate);
+	 *                           false for CCW sources (FFprobe Display Matrix side_data).
+	 */
+	function vjs_normalize_rotation_to_piwigo_ccw(float $angle, bool $isClockwise): int
+	{
+		if (!is_finite($angle)) {
+			return 0;
+		}
+
+		$deg = (int) round($angle);
+		$normalized = (($deg % 360) + 360) % 360;
+		$ccwDegrees = $isClockwise ? (360 - $normalized) % 360 : $normalized;
+
+		if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php')) {
+			include_once PHPWG_ROOT_PATH . 'admin/include/image.class.php';
+		}
+		if (class_exists('pwg_image')) {
+			$code = pwg_image::get_rotation_code_from_angle($ccwDegrees);
+			return is_int($code) ? $code : 0;
+		}
+
+		return match ($ccwDegrees) {
+			90  => 1,
+			180 => 2,
+			270 => 3,
+			default => 0,
+		};
+	}
+}
+
+if (!function_exists('vjs_rotation_cw_to_piwigo_code')) {
+	function vjs_rotation_cw_to_piwigo_code(int|float $cwDegrees): int
+	{
+		return vjs_normalize_rotation_to_piwigo_ccw((float) $cwDegrees, true);
+	}
+}
+
+if (!function_exists('vjs_rotation_ccw_to_piwigo_code')) {
+	function vjs_rotation_ccw_to_piwigo_code(int|float $ccwDegrees): int
+	{
+		return vjs_normalize_rotation_to_piwigo_ccw((float) $ccwDegrees, false);
+	}
+}
+
+if (!function_exists('vjs_piwigo_code_to_css_cw')) {
+	/**
+	 * Converts a Piwigo DB CCW rotation code (0..3) into a CSS clockwise degree angle (0, 90, 180, 270).
+	 */
+	function vjs_piwigo_code_to_css_cw(int $code): int
+	{
+		if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php')) {
+			include_once PHPWG_ROOT_PATH . 'admin/include/image.class.php';
+		}
+		$ccw = class_exists('pwg_image')
+			? (int) pwg_image::get_rotation_angle_from_code($code)
+			: match ($code) { 1 => 90, 2 => 180, 3 => 270, default => 0 };
+		return (360 - ((($ccw % 360) + 360) % 360)) % 360;
+	}
+}
+
+if (!function_exists('vjs_parse_safe_date')) {
+	/**
+	 * Parses and normalizes video creation timestamps consistently to UTC 'Y-m-d H:i:s'.
+	 * Rejects zero/sentinel dates ('0000:00:00', QuickTime '1904-01-01', Unix epoch 0)
+	 * and invalid strings without PHP 8 TypeError or server-timezone drift.
+	 */
+	function vjs_parse_safe_date(?string $raw): ?string
+	{
+		if ($raw === null) {
+			return null;
+		}
+		$s = trim($raw);
+		if ($s === '' || preg_match('/^0000[:-]00[:-]00/', $s)) {
+			return null;
+		}
+
+		// Strip leading 'UTC ' prefix emitted by MediaInfo Recorded_Date / Encoded_Date
+		$s = (string) preg_replace('/^UTC\s+/i', '', $s);
+		// Normalize EXIF date prefix 'YYYY:MM:DD' -> 'YYYY-MM-DD'
+		$s = (string) preg_replace('/^(\d{4}):(\d{2}):(\d{2})\b/', '$1-$2-$3', $s);
+
+		// Pure Unix epoch integer string (9-10 digits)
+		if (preg_match('/^\d{9,10}$/', $s)) {
+			$ts = (int) $s;
+			if ($ts <= 0) {
+				return null;
+			}
+			$formatted = gmdate('Y-m-d H:i:s', $ts);
+			$year = (int) substr($formatted, 0, 4);
+			return ($year >= 1970 && $year <= 2100) ? $formatted : null;
+		}
+
+		// Require an explicit YYYY-MM-DD calendar date so ambiguous strings like "2020" or "now" are rejected
+		if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*(?:Z|UTC|GMT|[+-]\d{2}:?\d{2}))?)?$/i', $s, $m)) {
+			return null;
+		}
+
+		$year = (int) $m[1];
+		$month = (int) $m[2];
+		$day = (int) $m[3];
+		if (!checkdate($month, $day, $year)) {
+			return null;
+		}
+		if (isset($m[4]) && $m[4] !== '') {
+			$hour = (int) $m[4];
+			$min = (int) $m[5];
+			$sec = (isset($m[6]) && $m[6] !== '') ? (int) $m[6] : 0;
+			if ($hour > 23 || $min > 59 || $sec > 60) {
+				return null;
+			}
+		}
+
+		try {
+			$utc = new DateTimeZone('UTC');
+			$dt = new DateTimeImmutable($s, $utc);
+			$dtUtc = $dt->setTimezone($utc);
+			$utcYear = (int) $dtUtc->format('Y');
+			if ($dtUtc->getTimestamp() <= 0 || $utcYear < 1970 || $utcYear > 2100) {
+				return null;
+			}
+			return $dtUtc->format('Y-m-d H:i:s');
+		} catch (Throwable) {
+			return null;
+		}
+	}
+}
+
+if (!function_exists('vjs_filter_empty_preserve_zero')) {
+	/**
+	 * Strips null, false, empty/whitespace-only strings, and empty arrays while
+	 * preserving valid numeric zero values (0, 0.0, '0', '0.0').
+	 *
+	 * @param array<string, mixed> $data
+	 * @return array<string, mixed>
+	 */
+	function vjs_filter_empty_preserve_zero(array $data): array
+	{
+		return array_filter(
+			$data,
+			static function ($v): bool {
+				if ($v === null || $v === false) {
+					return false;
+				}
+				if (is_string($v)) {
+					return trim($v) !== '';
+				}
+				if (is_array($v)) {
+					return $v !== [];
+				}
+				return true;
+			}
+		);
+	}
+}
+
+if (!function_exists('vjs_parse_iso6709')) {
+	/**
+	 * Strict ISO 6709 GPS parser validating coordinate bounds and stripping CRS suffixes.
+	 * Preserves 0.0 coordinates at the Equator and Prime Meridian.
+	 *
+	 * @return ?array{lat: float, lon: float, alt: ?string}
+	 */
+	function vjs_parse_iso6709(string $gps): ?array
+	{
+		if (!preg_match('/^([+-]\d{1,2}(?:\.\d+)?)([+-]\d{1,3}(?:\.\d+)?)([+-]\d+(?:\.\d+)?)?(?:CRS[^\/]*)?\/?$/', trim($gps), $m)) {
+			return null;
+		}
+		$lat = (float) $m[1];
+		$lon = (float) $m[2];
+		if ($lat < -90.0 || $lat > 90.0 || $lon < -180.0 || $lon > 180.0) {
+			return null;
+		}
+		if ($lat == 0.0) {
+			$lat = 0.0;
+		}
+		if ($lon == 0.0) {
+			$lon = 0.0;
+		}
+		$alt = null;
+		if (isset($m[3]) && $m[3] !== '') {
+			$altVal = (float) $m[3];
+			if ($altVal == 0.0) {
+				$altVal = 0.0;
+			}
+			$alt = $altVal . ' m';
+		}
+		return ['lat' => $lat, 'lon' => $lon, 'alt' => $alt];
+	}
+}
+
 /* Returns the altitude (e.g. '29.2 m') of an ISO 6709 location such as '+35.6445-139.7455+029.201/', or '' */
 function vjs_iso6709_altitude($gps) {
-	$value = preg_split('/(\+|\-|\/)/', (string)$gps, -1, PREG_SPLIT_DELIM_CAPTURE);
-	if (is_array($value) and isset($value[5]) and isset($value[6]) and ($value[5] === '+' or $value[5] === '-') and is_numeric($value[6]))
-	{
-		return (float)($value[5].$value[6]).' m';
-	}
-	return '';
+	$parsed = vjs_parse_iso6709((string)$gps);
+	return ($parsed !== null && $parsed['alt'] !== null) ? $parsed['alt'] : '';
 }
 
 /* Returns 'HDR10 (PQ)' or 'HLG' from a transfer characteristic given by name or by
@@ -148,9 +428,14 @@ function formatBytes($bytes, $precision = 1) {
 	$bytes = max((float)$bytes, 0.0);
 	$pow = $bytes >= 1.0 ? (int)floor(log($bytes, 1000.0)) : 0;
 	$pow = max(0, min($pow, count($units) - 1));
-	$bytes /= pow(1000, $pow);
+	$scaled = $bytes / pow(1000, $pow);
+	if (round($scaled, $precision) >= 1000.0 && $pow < count($units) - 1)
+	{
+		$scaled /= 1000.0;
+		$pow++;
+	}
 
-	return round($bytes, $precision).' '.$units[$pow];
+	return round($scaled, $precision).' '.$units[$pow];
 }
 
 // Returns the data rate in Kbit/s, Mbit/s
@@ -160,9 +445,14 @@ function formatBitRate($bps, $precision = 1) {
 	$bps = max((float)$bps, 0.0);
 	$pow = $bps >= 1.0 ? (int)floor(log($bps, 1000.0)) : 0;
 	$pow = max(0, min($pow, count($units) - 1));
-	$bps /= pow(1000, $pow);
+	$scaled = $bps / pow(1000, $pow);
+	if (round($scaled, $precision) >= 1000.0 && $pow < count($units) - 1)
+	{
+		$scaled /= 1000.0;
+		$pow++;
+	}
 
-	return round($bps, $precision).' '.$units[$pow];
+	return round($scaled, $precision).' '.$units[$pow];
 }
 
 // Returns the video duration as "hh:mm:ss.sss"
