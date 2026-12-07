@@ -1,91 +1,33 @@
 <?php
 defined('PHPWG_ROOT_PATH') or die('Hacking attempt!');
 
-require_once __DIR__ . '/include/VjsMetadataCodec.php';
+require_once __DIR__ . '/include/autoload.php';
+
+use PiwigoVideoJs\Config\PluginConfig;
+use PiwigoVideoJs\Config\SyncOptions;
+use PiwigoVideoJs\Security\MetadataCodec;
 
 /**
- * This class is used to expose maintenance methods to the plugins manager
- * It must extends PluginMaintain and be named "PLUGINID_maintain"
+ * This class is used to expose maintenance methods to the plugins manager.
+ * It must extend PluginMaintain and be named "PLUGINID_maintain"
  * where PLUGINID is the directory name of your plugin.
  */
 class piwigo_videojs_maintain extends PluginMaintain
 {
-  private const LEGACY_PLAYERS = array(
-    'vjs-4-player.tpl',
-    'vjs-5-player.tpl',
-    'vjs-6-player.tpl',
-  );
+  private string $table;
 
-  private $default_conf = array(
-    'skin' => 'vjs-default-skin',
-    'max_height' => '720',
-    'preload' => 'auto',
-    'controls' => true,
-    'autoplay' => false,
-    'loop' => false,
-    'volume' => '1',
-    'upscale' => false,
-    'plugins' => array(
-      'zoomrotate' => false,
-      'thumbnails' => false,
-      'watermark' => false,
-      'resolution' => false,
-    ),
-    'player' => 'html5-player.tpl',
-    'metadata' => true,
-  );
-
-  private $default_sync_options = array(
-    'metadata' => true,
-    'representative' => true,
-    'poster' => true,
-    'postersec' => 4,
-    'output' => 'jpg',
-    'posteroverlay' => false,
-    'posteroverwrite' => false,
-    'thumb' => false,
-    'thumbsec' => 5,
-    'thumbsize' => '120x68',
-    'thumboverwrite' => false,
-    'simulate' => true,
-    'cat_id' => 0,
-    'subcats_included' => true,
-  );
-
-  private $table;
-
-  function __construct($plugin_id)
+  public function __construct(string $plugin_id)
   {
-    parent::__construct($plugin_id); // always call parent constructor
+    parent::__construct($plugin_id);
 
     global $prefixeTable;
 
-    // Class members can't be declared with computed values so initialization is done here
     $this->table = (isset($prefixeTable) && is_string($prefixeTable) ? $prefixeTable : '') . 'image_videojs';
   }
 
   /**
-   * Normalizes vjs_conf, migrating purged legacy Video.js v4/v5/v6 player templates
-   * to vjs-7-player.tpl and removing missing legacy skin names.
-   *
-   * @param array<string, mixed> $config
-   * @return array<string, mixed>
-   */
-  private function normalizePlayerConf(array $config): array
-  {
-    if (isset($config['player']) && in_array($config['player'], self::LEGACY_PLAYERS, true))
-    {
-      $config['player'] = 'vjs-7-player.tpl';
-    }
-    if (isset($config['skin']) && $config['skin'] === 'vjs-redtube-skin')
-    {
-      $config['skin'] = 'vjs-default-skin';
-    }
-    return $config;
-  }
-
-  /**
-   * Migrates persisted vjs_conf when a legacy Video.js 4/5/6 player template is configured.
+   * Migrates persisted vjs_conf via PluginConfig when legacy templates, skins,
+   * or serialized payloads are detected.
    */
   private function migrateLegacyConfigIfNeeded(): void
   {
@@ -96,8 +38,8 @@ class piwigo_videojs_maintain extends PluginMaintain
       return;
     }
 
-    $decoded = VjsMetadataCodec::decodeConfig($conf['vjs_conf'], $this->default_conf);
-    $normalized = $this->normalizePlayerConf($decoded);
+    $decoded = MetadataCodec::decodeConfig($conf['vjs_conf'], PluginConfig::defaults());
+    $normalized = PluginConfig::migrateLegacyConfig($decoded);
 
     if ($normalized !== $decoded || !is_array($conf['vjs_conf']))
     {
@@ -106,54 +48,46 @@ class piwigo_videojs_maintain extends PluginMaintain
   }
 
   /**
-   * Plugin installation
-   *
-   * Perform here all needed step for the plugin installation such as create default config,
-   * add database tables, add fields to existing tables, create local folders...
+   * Plugin installation: seeds canonical PluginConfig & SyncOptions defaults and creates
+   * the InnoDB + utf8mb4 + MEDIUMTEXT metadata table.
    */
-  function install($plugin_version, &$errors=array())
+  public function install($plugin_version, &$errors = array()): void
   {
     global $conf;
 
-    // add config parameter (always pass native PHP array to conf_update_param)
+    // Player configuration (canonical PluginConfig native array)
     if (empty($conf['vjs_conf']))
     {
-      conf_update_param('vjs_conf', $this->default_conf, true);
+      conf_update_param('vjs_conf', PluginConfig::defaults(), true);
 
-      /* Add a comment to the entry */
       $q = 'UPDATE ' . CONFIG_TABLE . " SET `comment` = 'Player settings for piwigo-videojs plugin' WHERE `param` = 'vjs_conf';";
       pwg_query($q);
     }
     else
     {
-      $old_conf = VjsMetadataCodec::decodeConfig($conf['vjs_conf'], $this->default_conf);
-      $old_conf = $this->normalizePlayerConf($old_conf);
-      conf_update_param('vjs_conf', $old_conf, true);
+      conf_update_param('vjs_conf', PluginConfig::fromRaw($conf['vjs_conf'])->toArray(), true);
     }
 
-    // add sync parameters (native array, never storing executable binary paths in DB)
+    // Sync configuration (canonical SyncOptions native array, never persisting binary paths)
     if (empty($conf['vjs_sync']))
     {
-      conf_update_param('vjs_sync', $this->default_sync_options, true);
+      conf_update_param('vjs_sync', SyncOptions::defaults(), true);
 
-      /* Add a comment to the entry */
       $q = 'UPDATE ' . CONFIG_TABLE . " SET `comment` = 'Sync settings for piwigo-videojs plugin' WHERE `param` = 'vjs_sync';";
       pwg_query($q);
     }
     else
     {
-      $old_sync = VjsMetadataCodec::decodeConfig($conf['vjs_sync'], $this->default_sync_options);
-      unset($old_sync['mediainfo'], $old_sync['ffmpeg'], $old_sync['exiftool'], $old_sync['ffprobe']);
-      conf_update_param('vjs_sync', $old_sync, true);
+      conf_update_param('vjs_sync', SyncOptions::fromConfig($conf['vjs_sync'])->toPersistedArray(), true);
     }
 
-    // Keep customCSS separate as it can be big entry
+    // Keep customCSS separate as it can be a large entry
     if (!isset($conf['vjs_customcss']))
     {
       conf_update_param('vjs_customcss', '', true);
     }
 
-    // add a new table using InnoDB + utf8mb4 + MEDIUMTEXT
+    // Create table using InnoDB + utf8mb4 + MEDIUMTEXT
     pwg_query('
 CREATE TABLE IF NOT EXISTS `' . $this->table . '` (
   `id` int(11) unsigned NOT NULL,
@@ -164,38 +98,27 @@ CREATE TABLE IF NOT EXISTS `' . $this->table . '` (
   }
 
   /**
-   * Plugin activation
-   *
-   * This function is triggered after installation, by manual activation or after a plugin update
-   * for this last case you must manage updates tasks of your plugin in this function
+   * Plugin activation: migrates legacy player templates and serialized payloads if needed.
    */
-  function activate($plugin_version, &$errors=array())
+  public function activate($plugin_version, &$errors = array()): void
   {
     $this->migrateLegacyConfigIfNeeded();
   }
 
   /**
-   * Plugin deactivation
-   *
-   * Triggered before uninstallation or by manual deactivation
+   * Plugin deactivation.
    */
-  function deactivate()
+  public function deactivate(): void
   {
   }
 
   /**
-   * Plugin (auto)update
-   *
-   * This function is called when Piwigo detects that the registered version of
-   * the plugin is older than the version exposed in main.inc.php
-   * Thus it's called after a plugin update from admin panel or a manual update by FTP
+   * Plugin (auto)update: migrates config/defaults and upgrades pre-existing tables to InnoDB/utf8mb4/MEDIUMTEXT.
    */
-  function update($old_version, $new_version, &$errors=array())
+  public function update($old_version, $new_version, &$errors = array()): void
   {
-    // Handle config defaults, legacy player migration, and table creation
     $this->install($new_version, $errors);
 
-    // Upgrade pre-existing MyISAM/utf8/TEXT table to InnoDB/utf8mb4/MEDIUMTEXT
     pwg_query(
       'ALTER TABLE `' . $this->table . '` '
       . 'ENGINE=InnoDB, '
@@ -205,19 +128,14 @@ CREATE TABLE IF NOT EXISTS `' . $this->table . '` (
   }
 
   /**
-   * Plugin uninstallation
-   *
-   * Perform here all cleaning tasks when the plugin is removed
-   * you should revert all changes made in 'install'
+   * Plugin uninstallation: removes config parameters and drops metadata table safely.
    */
-  function uninstall()
+  public function uninstall(): void
   {
-    // delete configuration
     conf_delete_param('vjs_conf');
     conf_delete_param('vjs_sync');
     conf_delete_param('vjs_customcss');
 
-    // delete table safely
     pwg_query('DROP TABLE IF EXISTS `' . $this->table . '`;');
   }
 }
