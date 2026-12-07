@@ -1,0 +1,7 @@
+parameters:
+    level: 8
+    paths:
+        - src
+    scanFiles:
+        - tests/stubs/piwigo.php
+    reportUnmatchedIgnoredErrors: true
