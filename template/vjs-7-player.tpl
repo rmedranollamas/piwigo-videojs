@@ -1,6 +1,9 @@
 {html_head}
 <link href="{$VIDEOJS_PATH|escape:'html'}video-js-7/video-js.min.css" rel="stylesheet">
 <script src="{$VIDEOJS_PATH|escape:'html'}video-js-7/video.min.js"></script>
+{if not empty($VIDEOJS_LANG_EXISTS)}
+<script src="{$VIDEOJS_PATH|escape:'html'}video-js-7/lang/{$VIDEOJS_LANG|escape:'html'}.js"></script>
+{/if}
 <style>
 {literal}
 .video-container {
@@ -31,8 +34,8 @@
     object-fit: contain !important;
 }
 
-/* Override vjs-fluid class */
-.video-js.vjs-fluid {
+/* Override vjs-fluid class without breaking fullscreen (BUG-CORE-013) */
+.video-js.vjs-fluid:not(.vjs-fullscreen) {
     padding-top: {/literal}{$RATIO|string_format:"%.2F"}{literal}% !important;
 }
 
@@ -43,9 +46,18 @@
         max-height: 80vh;
     }
 
-    .video-js {
+    .video-js:not(.vjs-fullscreen) {
         max-height: 80vh;
     }
+}
+
+/* Fullscreen reset — prevents max-width/max-height/padding-top clipping (BUG-CORE-013) */
+.video-js.vjs-fullscreen {
+    max-width: none !important;
+    max-height: none !important;
+    width: 100% !important;
+    height: 100% !important;
+    padding-top: 0 !important;
 }
 {/literal}
 </style>
@@ -54,14 +66,14 @@
 {/if}
 {/html_head}
 <div class="video-container">
-<video id="my_video_1" class="video-js vjs-fluid {$VIDEOJS_SKIN|default:'vjs-default-skin'|escape:'html'}"{if not empty($VJS_CONTROLS)} controls{/if}{if not empty($VJS_AUTOPLAY)} autoplay{/if}{if not empty($VJS_LOOP)} loop{/if} preload="{$VJS_PRELOAD|default:'none'|escape:'html'}" poster="{$VIDEOJS_POSTER_URL|escape:'html'}" data-setup='{}' x-webkit-airplay="allow">
+<video id="my_video_1" class="video-js vjs-fluid {$VIDEOJS_SKIN|default:'vjs-default-skin'|escape:'html'}"{if not empty($VJS_CONTROLS)} controls{/if}{if not empty($VJS_AUTOPLAY)} autoplay{/if}{if not empty($VJS_LOOP)} loop{/if}{if $volume == 0} muted{/if} playsinline preload="{$VJS_PRELOAD|default:'none'|escape:'html'}" poster="{$VIDEOJS_POSTER_URL|escape:'html'}" x-webkit-airplay="allow">
 {if not empty($videos)}
 {foreach from=$videos item=video}
     <source src="{$video.src|escape:'html'}" type="{$video.ext|escape:'html'}">
 {/foreach}
 {/if}
-{if not empty($subtitle_track)}
-    <track kind="subtitles" src="{$subtitle_track.src|escape:'html'}" srclang="{$subtitle_track.srclang|escape:'html'}" label="{$subtitle_track.label|escape:'html'}"></track>
+{if not empty($subtitles)}
+    <track kind="subtitles" src="{$subtitles.src|escape:'html'}" srclang="{$subtitles.srclang|escape:'html'}" label="{$subtitles.label|escape:'html'}">
 {/if}
     <p>Video Playback Not Supported<br/>Your browser does not support the video tag.</p>
 </video>
@@ -69,7 +81,7 @@
 {footer_script}
 {literal}
 // Once the video is ready
-videojs("my_video_1", {}, function(){
+videojs("my_video_1", { language: "{/literal}{$VIDEOJS_LANG|default:'en'|escape:'html'}{literal}" }, function(){
     var player = this;
     player.volume({/literal}{$volume|string_format:"%.2F"}{literal});
 

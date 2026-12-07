@@ -34,7 +34,7 @@ include_once(dirname(__FILE__).'/../include/function_common.php');
 include_once(dirname(__FILE__).'/admin_batchmanager.php');
 
 // Hook to add a photo edit tab in photo edit
-add_event_handler('tabsheet_before_select','vjs_add_tab', 55, 2);
+add_event_handler('tabsheet_before_select', 'vjs_add_tab', 55);
 function vjs_add_tab($sheets, $id)
 {
 	if ($id === 'photo')
@@ -68,8 +68,4 @@ function vjs_add_tab($sheets, $id)
 
 	return $sheets;
 }
-
-// Hook to delete extra elements created by the plugin
-// Does apply to batch manager and photo-edit pages
-add_event_handler('begin_delete_elements', 'vjs_begin_delete_elements');
 ?>

@@ -33,26 +33,22 @@ require_once __DIR__ . '/function_metadata.php';
 if (!function_exists('vjs_parse_exiftool_duration')) {
 	/**
 	 * Parses ExifTool Duration across numeric seconds, HH:MM:SS(.sss), MM:SS(.sss),
-	 * and XMP rational structs ({"Scale": "1/600", "Value": 9000} -> 15.0s).
+	 * and XMP rational structs ({"Scale": "1/600", "Value": 9000} -> 15.0s; Scale * Value is already seconds).
 	 *
 	 * @param mixed $raw
 	 */
 	function vjs_parse_exiftool_duration($raw): ?float
 	{
 		if (is_array($raw)) {
-			if (!isset($raw['Scale'], $raw['Value']) || !is_numeric($raw['Value'])) {
+			if (
+				!isset($raw['Scale'], $raw['Value'])
+				|| !is_numeric($raw['Value'])
+				|| (!is_string($raw['Scale']) && !is_int($raw['Scale']) && !is_float($raw['Scale']))
+			) {
 				return null;
 			}
-			$scaleStr = trim((string) $raw['Scale']);
-			if (preg_match('/^([+-]?\d+(?:\.\d+)?)\s*\/\s*([+-]?\d+(?:\.\d+)?)$/', $scaleStr, $m)) {
-				$den = (float) $m[2];
-				if ($den === 0.0) {
-					return null;
-				}
-				$scale = (float) $m[1] / $den;
-			} elseif (is_numeric($scaleStr)) {
-				$scale = (float) $scaleStr;
-			} else {
+			$scale = vjs_parse_rational($raw['Scale']);
+			if ($scale === null) {
 				return null;
 			}
 			$seconds = $scale * (float) $raw['Value'];
@@ -60,7 +56,8 @@ if (!function_exists('vjs_parse_exiftool_duration')) {
 		}
 
 		if (is_int($raw) || is_float($raw)) {
-			return ($raw > 0 && is_finite((float) $raw)) ? round((float) $raw, 3) : null;
+			$val = (float) $raw;
+			return ($val > 0.0 && is_finite($val)) ? round($val, 3) : null;
 		}
 
 		if (!is_string($raw)) {
@@ -78,40 +75,42 @@ if (!function_exists('vjs_parse_exiftool_duration')) {
 		$parts = explode(':', $s);
 		if (count($parts) === 3 && is_numeric($parts[0]) && is_numeric($parts[1]) && is_numeric($parts[2])) {
 			$v = ((int) $parts[0] * 3600) + ((int) $parts[1] * 60) + (float) $parts[2];
-			return $v > 0.0 ? round($v, 3) : null;
+			return ($v > 0.0 && is_finite($v)) ? round($v, 3) : null;
 		}
 		if (count($parts) === 2 && is_numeric($parts[0]) && is_numeric($parts[1])) {
 			$v = ((int) $parts[0] * 60) + (float) $parts[1];
-			return $v > 0.0 ? round($v, 3) : null;
+			return ($v > 0.0 && is_finite($v)) ? round($v, 3) : null;
 		}
 
 		return null;
 	}
 }
 
-if (!function_exists('vjs_probe_exiftool')) {
+if (!function_exists('vjs_parse_exiftool_json')) {
 	/**
-	 * Extracts video metadata via VjsProcessRunner::probeWithExifTool() without shell calls,
-	 * process-global environment mutation, or fatal exits.
+	 * Pure, directly unit-testable ExifTool JSON parser (-struct -n -json output).
+	 * Initializes fresh local track state on every call so zero cross-video leakage occurs.
 	 *
 	 * @return array{exif: array<string, mixed>, warnings: list<string>, errors: list<string>}
 	 */
-	function vjs_probe_exiftool(string $exiftoolBin, string $filename): array
+	function vjs_parse_exiftool_json(string $json, string $filenameLabel = ''): array
 	{
 		$exif = [];
 		$warnings = [];
 		$errors = [];
+		$general = [];
+		$video = [];
+		$audio = [];
 
-		$res = VjsProcessRunner::probeWithExifTool($exiftoolBin, $filename);
-		if (!$res->succeeded() || trim($res->stdout) === '') {
-			$detail = $res->error !== null && $res->error !== '' ? ' (' . $res->error . ')' : '';
-			$errors[] = 'ExifTool error reading file: ' . basename($filename) . $detail;
+		$labelSuffix = $filenameLabel !== '' ? ' for file: ' . $filenameLabel : '';
+		if (trim($json) === '') {
+			$errors[] = 'ExifTool returned empty JSON' . $labelSuffix;
 			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
 		}
 
-		$output = json_decode($res->stdout, true);
+		$output = json_decode($json, true);
 		if (!is_array($output) || !isset($output[0]) || !is_array($output[0])) {
-			$errors[] = 'ExifTool error decoding JSON for file: ' . basename($filename);
+			$errors[] = 'ExifTool error decoding JSON' . $labelSuffix;
 			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
 		}
 
@@ -120,7 +119,7 @@ if (!function_exists('vjs_probe_exiftool')) {
 		/* For the Piwigo SQL table */
 		if (isset($general['FileSize']) && is_numeric($general['FileSize'])) {
 			// The size must be stored in kB
-			$exif['filesize'] = (float) $general['FileSize'] / 1024;
+			$exif['filesize'] = (int) round(((float) $general['FileSize']) / 1024.0);
 			$exif['FileSize'] = formatBytes((float) $general['FileSize']);
 		}
 		if (isset($general['ImageWidth']) && is_numeric($general['ImageWidth'])) {
@@ -129,43 +128,53 @@ if (!function_exists('vjs_probe_exiftool')) {
 		if (isset($general['ImageHeight']) && is_numeric($general['ImageHeight'])) {
 			$exif['height'] = (string) (int) $general['ImageHeight'];
 		}
-		if (isset($general['Rotation']) && is_numeric($general['Rotation']) && (int) $general['Rotation'] !== 0) {
-			if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php')) {
-				include_once PHPWG_ROOT_PATH . 'admin/include/image.class.php';
-			}
-			if (class_exists('pwg_image')) {
-				$exif['rotation'] = pwg_image::get_rotation_code_from_angle((int) $general['Rotation']);
-			}
+		if (isset($general['Rotation']) && is_numeric($general['Rotation'])) {
+			// ExifTool reports CW degrees -> normalize to Piwigo's native CCW rotation code (0..3)
+			$exif['rotation'] = vjs_normalize_rotation_to_piwigo_ccw((float) $general['Rotation'], true);
 		}
-		if (isset($general['MediaCreateDate']) && is_scalar($general['MediaCreateDate'])) {
-			$rawDate = trim((string) $general['MediaCreateDate']);
-			if ($rawDate !== '' && !preg_match('/^0000[:-]00[:-]00/', $rawDate)) {
-				if (strpos($rawDate, ':') !== false) {
-					$normalized = (string) preg_replace('/^(\d{4}):(\d{2}):(\d{2})\b/', '$1-$2-$3', $rawDate);
-					$timestamp = strtotime($normalized);
-					if ($timestamp !== false && $timestamp > 0) {
-						$exif['date_creation'] = date('Y-m-d H:i:s', $timestamp);
-					}
-				} elseif (preg_match('/^\d{9,10}/', $rawDate, $m)) {
-					$exif['date_creation'] = date('Y-m-d H:i:s', (int) $m[0]);
+
+		foreach (['CreationDate', 'MediaCreateDate', 'CreateDate', 'DateTimeOriginal'] as $dateTag) {
+			if (isset($general[$dateTag]) && is_scalar($general[$dateTag]) && !is_bool($general[$dateTag])) {
+				$parsedDate = vjs_parse_safe_date((string) $general[$dateTag]);
+				if ($parsedDate !== null) {
+					$exif['date_creation'] = $parsedDate;
+					break;
 				}
 			}
 		}
+
 		if (
 			isset($general['GPSLatitude'], $general['GPSLongitude'])
 			&& is_numeric($general['GPSLatitude'])
 			&& is_numeric($general['GPSLongitude'])
 		) {
-			$exif['latitude'] = $general['GPSLatitude'];
-			$exif['longitude'] = $general['GPSLongitude'];
+			$lat = (float) $general['GPSLatitude'];
+			$lon = (float) $general['GPSLongitude'];
+			if (
+				isset($general['GPSLatitudeRef'])
+				&& is_scalar($general['GPSLatitudeRef'])
+				&& stripos(trim((string) $general['GPSLatitudeRef']), 's') === 0
+				&& $lat > 0.0
+			) {
+				$lat = -$lat;
+			}
+			if (
+				isset($general['GPSLongitudeRef'])
+				&& is_scalar($general['GPSLongitudeRef'])
+				&& stripos(trim((string) $general['GPSLongitudeRef']), 'w') === 0
+				&& $lon > 0.0
+			) {
+				$lon = -$lon;
+			}
+			if ($lat >= -90.0 && $lat <= 90.0 && $lon >= -180.0 && $lon <= 180.0) {
+				$exif['latitude'] = $lat == 0.0 ? 0.0 : $lat;
+				$exif['longitude'] = $lon == 0.0 ? 0.0 : $lon;
+			}
 		}
 
 		/* Author: 'Author' (includes QuickTime 'com.apple.quicktime.author'), then 'Artist' */
-		foreach (['Author', 'Artist'] as $authorTag) {
-			if (isset($general[$authorTag]) && is_scalar($general[$authorTag]) && trim((string) $general[$authorTag]) !== '') {
-				$exif['author'] = trim((string) $general[$authorTag]);
-				break;
-			}
+		if (($authorVal = vjs_first_text($general, ['Author', 'Artist'])) !== '') {
+			$exif['author'] = $authorVal;
 		}
 
 		/* Name, comment and tags, for the Piwigo SQL tables (used only to fill empty fields and add tags) */
@@ -180,13 +189,25 @@ if (!function_exists('vjs_probe_exiftool')) {
 		}
 
 		/* Place names (City, State, Country): shown as 'Location' (not added to the tags) */
+		$locationShownEntry = null;
+		if (isset($general['LocationShown']) && is_array($general['LocationShown'])) {
+			if (isset($general['LocationShown'][0]) && is_array($general['LocationShown'][0])) {
+				$locationShownEntry = $general['LocationShown'][0];
+			} else {
+				$locationShownEntry = $general['LocationShown'];
+			}
+		}
 		$places = [];
 		foreach ([
-			'City'    => ['City', 'LocationShownCity'],
-			'State'   => ['State', 'Province-State', 'LocationShownProvinceState'],
-			'Country' => ['Country', 'Country-PrimaryLocationName', 'LocationShownCountryName'],
-		] as $names) {
-			if (($value = vjs_first_text($general, $names)) !== '') {
+			'City'    => [['City', 'LocationShownCity'], ['City']],
+			'State'   => [['State', 'Province-State', 'LocationShownProvinceState'], ['ProvinceState', 'State']],
+			'Country' => [['Country', 'Country-PrimaryLocationName', 'LocationShownCountryName'], ['CountryName', 'Country']],
+		] as [$flatNames, $structNames]) {
+			$value = vjs_first_text($general, $flatNames);
+			if ($value === '' && is_array($locationShownEntry)) {
+				$value = vjs_first_text($locationShownEntry, $structNames);
+			}
+			if ($value !== '') {
 				$places[] = $value;
 			}
 		}
@@ -195,11 +216,11 @@ if (!function_exists('vjs_probe_exiftool')) {
 		}
 
 		/* For the VideoJS SQL table */
-		if (isset($general['FileType']) && is_scalar($general['FileType'])) {
-			$exif['FileType'] = (string) $general['FileType'];
+		if (($fileType = vjs_first_text($general, ['FileType'])) !== '') {
+			$exif['FileType'] = $fileType;
 		}
-		if (isset($general['MIMEType']) && is_scalar($general['MIMEType'])) {
-			$exif['MIMEtype'] = (string) $general['MIMEType'];
+		if (($mimeType = vjs_first_text($general, ['MIMEType'])) !== '') {
+			$exif['MIMEtype'] = $mimeType;
 		}
 		if (isset($general['Duration'])) {
 			$parsedDuration = vjs_parse_exiftool_duration($general['Duration']);
@@ -227,35 +248,38 @@ if (!function_exists('vjs_probe_exiftool')) {
 			) {
 				$altVal = -abs($altVal);
 			}
-			$exif['GPSAltitude'] = $altVal . ' m';
+			$exif['GPSAltitude'] = ($altVal == 0.0 ? 0.0 : $altVal) . ' m';
 		}
 
 		/* Video */
 		if (isset($general['VideoFrameRate']) && is_numeric($general['VideoFrameRate'])) {
-			$exif['VideoFrameRate'] = round((float) $general['VideoFrameRate'], 2) . ' fps';
+			$fps = (float) $general['VideoFrameRate'];
+			if ($fps > 0.0 && $fps <= 1000.0 && is_finite($fps)) {
+				$exif['VideoFrameRate'] = round($fps, 2) . ' fps';
+			}
 		}
-		if (($codecId = vjs_first_text($general, ['CompressorID', 'VideoCodecID', 'CodecID', 'MajorBrand'])) !== '') {
+		if (($codecId = vjs_first_text($general, ['CompressorID', 'VideoCodecID', 'VideoCodec', 'CodecID'])) !== '') {
 			$exif['VideoCodecID'] = $codecId;
 		}
 
 		/* Audio */
-		if (isset($general['AudioFormat']) && is_scalar($general['AudioFormat'])) {
-			$exif['AudioCodecID'] = (string) $general['AudioFormat'];
+		if (($audioCodec = vjs_first_text($general, ['AudioFormat'])) !== '') {
+			$exif['AudioCodecID'] = $audioCodec;
 		}
-		if (isset($general['AudioBitsPerSample']) && is_scalar($general['AudioBitsPerSample'])) {
+		if (isset($general['AudioBitsPerSample']) && is_scalar($general['AudioBitsPerSample']) && !is_bool($general['AudioBitsPerSample'])) {
 			$exif['AudioBitsPerSample'] = (string) $general['AudioBitsPerSample'];
 		}
-		if (isset($general['AudioChannels']) && is_scalar($general['AudioChannels'])) {
+		if (isset($general['AudioChannels']) && is_scalar($general['AudioChannels']) && !is_bool($general['AudioChannels'])) {
 			$exif['AudioChannels'] = (string) $general['AudioChannels'];
 		}
 		if (isset($general['AudioSampleRate']) && is_numeric($general['AudioSampleRate'])) {
-			$exif['AudioSampleRate'] = ((float) $general['AudioSampleRate'] / 1000) . ' kHz';
+			$exif['AudioSampleRate'] = round(((float) $general['AudioSampleRate']) / 1000.0, 2) . ' kHz';
 		}
 
-		/* Title, Author, etc. */
+		/* Title, Author, etc. (uses vjs_first_text() so -struct XMP arrays flatten safely) */
 		foreach (['Title', 'Genre', 'Artist', 'Description', 'Copyright'] as $tag) {
-			if (isset($general[$tag]) && is_scalar($general[$tag])) {
-				$exif[$tag] = (string) $general[$tag];
+			if (($val = vjs_first_text($general, [$tag])) !== '') {
+				$exif[$tag] = $val;
 			}
 		}
 
@@ -266,25 +290,61 @@ if (!function_exists('vjs_probe_exiftool')) {
 			'MatrixCoefficients' => [1 => 'BT.709', 5 => 'BT.601', 6 => 'BT.601', 9 => 'BT.2020 non-constant', 10 => 'BT.2020 constant'],
 		];
 		foreach ($colorNames as $colorTag => $names) {
-			if (isset($general[$colorTag]) && is_scalar($general[$colorTag]) && (string) $general[$colorTag] !== '') {
-				$rawColor = $general[$colorTag];
-				$exif[$colorTag] = (is_int($rawColor) || ctype_digit((string) $rawColor)) && isset($names[(int) $rawColor])
-					? $names[(int) $rawColor]
-					: (string) $rawColor;
+			if (isset($general[$colorTag]) && is_scalar($general[$colorTag]) && !is_bool($general[$colorTag])) {
+				$rawStr = trim((string) $general[$colorTag]);
+				$rawLc = strtolower($rawStr);
+				// Skip empty, 'unknown', 'unspecified', 'reserved', and ITU-T H.273 code 2 (Unspecified)
+				if ($rawStr === '' || $rawStr === '2' || in_array($rawLc, ['unknown', 'unspecified', 'reserved'], true)) {
+					continue;
+				}
+				$exif[$colorTag] = ctype_digit($rawStr) && isset($names[(int) $rawStr])
+					? $names[(int) $rawStr]
+					: $rawStr;
 			}
 		}
-		if (isset($general['TransferCharacteristics']) && is_scalar($general['TransferCharacteristics']) && ($value = vjs_hdr_label((string) $general['TransferCharacteristics'])) !== '') {
-			$exif['HDR'] = $value;
+		if (isset($general['TransferCharacteristics']) && is_scalar($general['TransferCharacteristics']) && !is_bool($general['TransferCharacteristics'])) {
+			if (($value = vjs_hdr_label((string) $general['TransferCharacteristics'])) !== '') {
+				$exif['HDR'] = $value;
+			}
 		}
 
 		/* Camera, Software */
 		foreach (['Make', 'Model', 'Software'] as $camKey) {
-			if (isset($general[$camKey]) && is_scalar($general[$camKey])) {
-				$exif[$camKey] = (string) $general[$camKey];
+			if (($val = vjs_first_text($general, [$camKey])) !== '') {
+				$exif[$camKey] = $val;
 			}
 		}
 
-		return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
+		unset($general, $video, $audio);
+
+		return [
+			'exif'     => vjs_filter_empty_preserve_zero($exif),
+			'warnings' => $warnings,
+			'errors'   => $errors,
+		];
+	}
+}
+
+if (!function_exists('vjs_probe_exiftool')) {
+	/**
+	 * Extracts video metadata via VjsProcessRunner::probeWithExifTool() without shell calls,
+	 * process-global environment mutation, or fatal exits.
+	 *
+	 * @return array{exif: array<string, mixed>, warnings: list<string>, errors: list<string>}
+	 */
+	function vjs_probe_exiftool(string $exiftoolBin, string $filename): array
+	{
+		$res = VjsProcessRunner::probeWithExifTool($exiftoolBin, $filename);
+		if (!$res->succeeded() || trim($res->stdout) === '') {
+			$detail = $res->error !== null && $res->error !== '' ? ' (' . $res->error . ')' : '';
+			return [
+				'exif'     => [],
+				'warnings' => [],
+				'errors'   => ['ExifTool error reading file: ' . basename($filename) . $detail],
+			];
+		}
+
+		return vjs_parse_exiftool_json($res->stdout, basename($filename));
 	}
 }
 
@@ -294,6 +354,7 @@ if (
 	&& !empty($sync_options['exiftool']) && is_string($sync_options['exiftool'])
 	&& isset($filename) && is_string($filename)
 ) {
+	unset($general, $video, $audio);
 	if (!isset($exif) || !is_array($exif)) {
 		$exif = [];
 	}
@@ -307,4 +368,5 @@ if (
 	$exif = array_merge($exif, $vjsExiftoolRes['exif']);
 	$warnings = array_merge($warnings, $vjsExiftoolRes['warnings']);
 	$errors = array_merge($errors, $vjsExiftoolRes['errors']);
+	unset($vjsExiftoolRes);
 }

@@ -32,7 +32,8 @@ require_once __DIR__ . '/function_metadata.php';
 
 if (!function_exists('vjs_mediainfo_field')) {
 	/**
-	 * Safely reads a SimpleXMLElement child element (or attribute fallback) as a trimmed string.
+	 * Safely reads a SimpleXMLElement child element (or MediaInfo 2.0 <extra> child element)
+	 * as a trimmed UTF-8 string. Never reads XML attributes and never leaks SimpleXMLElement objects.
 	 */
 	function vjs_mediainfo_field(?SimpleXMLElement $node, string $name): ?string
 	{
@@ -45,8 +46,8 @@ if (!function_exists('vjs_mediainfo_field')) {
 				return $val;
 			}
 		}
-		if (isset($node[$name])) {
-			$val = trim((string) $node[$name]);
+		if (isset($node->extra) && isset($node->extra->{$name})) {
+			$val = trim((string) $node->extra->{$name});
 			if ($val !== '') {
 				return $val;
 			}
@@ -55,14 +56,14 @@ if (!function_exists('vjs_mediainfo_field')) {
 	}
 }
 
-if (!function_exists('vjs_probe_mediainfo')) {
+if (!function_exists('vjs_parse_mediainfo_xml')) {
 	/**
-	 * Extracts video metadata via VjsProcessRunner::probeWithMediaInfo() without shell calls,
-	 * process-global environment mutation, or fatal exits.
+	 * Pure, directly unit-testable MediaInfo XML parser supporting both modern
+	 * MediaInfo 18+ (<media>) and legacy MediaInfo < 18 (<File>) schemas.
 	 *
 	 * @return array{exif: array<string, mixed>, warnings: list<string>, errors: list<string>}
 	 */
-	function vjs_probe_mediainfo(string $mediainfoBin, string $filename): array
+	function vjs_parse_mediainfo_xml(string $xml, string $filenameLabel = ''): array
 	{
 		$exif = [];
 		$warnings = [];
@@ -73,21 +74,20 @@ if (!function_exists('vjs_probe_mediainfo')) {
 			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
 		}
 
-		$res = VjsProcessRunner::probeWithMediaInfo($mediainfoBin, $filename);
-		if (!$res->succeeded() || trim($res->stdout) === '') {
-			$detail = $res->error !== null && $res->error !== '' ? ' (' . $res->error . ')' : '';
-			$errors[] = 'MediaInfo error reading file: ' . basename($filename) . $detail;
+		$labelSuffix = $filenameLabel !== '' ? ' for file: ' . $filenameLabel : '';
+		if (trim($xml) === '') {
+			$errors[] = 'MediaInfo returned empty XML' . $labelSuffix;
 			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
 		}
 
 		$prevErrors = libxml_use_internal_errors(true);
 		libxml_clear_errors();
-		$xml = simplexml_load_string($res->stdout, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA);
+		$doc = simplexml_load_string($xml, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA);
 		libxml_clear_errors();
 		libxml_use_internal_errors($prevErrors);
 
-		if (!($xml instanceof SimpleXMLElement) || (!isset($xml->media) && !isset($xml->File))) {
-			$errors[] = 'MediaInfo error reading XML for file: ' . basename($filename);
+		if (!($doc instanceof SimpleXMLElement) || (!isset($doc->media) && !isset($doc->File))) {
+			$errors[] = 'MediaInfo error reading XML' . $labelSuffix;
 			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
 		}
 
@@ -96,10 +96,10 @@ if (!function_exists('vjs_probe_mediainfo')) {
 		[version] => 0.7.64 Change XML Output
 		[version] => 0.7.72 [mediainfo:bugs] #886 XML Output broken
 		[version] => from v0.7.83 to v0.7.86 [mediainfo:bugs] #1002 XML version
-		[version] => 0.2 starting version 18.x
+		[version] => 0.2 / 2.0 starting version 18.x
 		*/
-		if (isset($xml['version'])) {
-			$xmlVersion = trim((string) $xml['version']);
+		if (isset($doc['version'])) {
+			$xmlVersion = trim((string) $doc['version']);
 			if ($xmlVersion === '0.1') {
 				$warnings[] = 'Please use at least MediaInfo version 0.7.87 or higher due to known XML version bug (#1002).';
 			} elseif ($xmlVersion === '0.7.72') {
@@ -115,13 +115,14 @@ if (!function_exists('vjs_probe_mediainfo')) {
 			}
 		}
 
-		$isLegacySchema = !isset($xml->media);
-		$tracks = $isLegacySchema ? $xml->File->track : $xml->media->track;
+		$isLegacySchema = !isset($doc->media);
+		$tracks = $isLegacySchema ? $doc->File->track : $doc->media->track;
 		$general = null;
 		$video = null;
 		$audio = null;
 		$audioLanguages = [];
 		$subtitleLanguages = [];
+		$totalChapters = 0;
 
 		if ($tracks !== null) {
 			foreach ($tracks as $track) {
@@ -138,23 +139,29 @@ if (!function_exists('vjs_probe_mediainfo')) {
 				} elseif ($type === 'Text') {
 					$subtitleLanguages[] = vjs_first_text($track, ['Language']);
 				} elseif ($type === 'Menu') {
-					$chapters = 0;
 					foreach ($track->children() as $name => $child) {
 						if (preg_match('/^_\d\d_\d\d_\d\d_\d+$/', (string) $name)) {
-							$chapters++;
+							$totalChapters++;
 						}
 					}
-					if ($chapters > 0) {
-						$exif['Chapters'] = (string) $chapters;
+					if (isset($track->extra)) {
+						foreach ($track->extra->children() as $name => $child) {
+							if (preg_match('/^_\d\d_\d\d_\d\d_\d+$/', (string) $name)) {
+								$totalChapters++;
+							}
+						}
 					}
 				}
 			}
+		}
+		if ($totalChapters > 0) {
+			$exif['Chapters'] = (string) $totalChapters;
 		}
 
 		/* For the Piwigo SQL table */
 		if (($fileSize = vjs_mediainfo_field($general, 'FileSize')) !== null && is_numeric($fileSize)) {
 			// The size must be stored in kB
-			$exif['filesize'] = (float) $fileSize / 1024;
+			$exif['filesize'] = (int) round(((float) $fileSize) / 1024.0);
 			$exif['FileSize'] = formatBytes((float) $fileSize);
 		}
 		if (($width = vjs_mediainfo_field($video, 'Width')) !== null && is_numeric($width)) {
@@ -163,32 +170,28 @@ if (!function_exists('vjs_probe_mediainfo')) {
 		if (($height = vjs_mediainfo_field($video, 'Height')) !== null && is_numeric($height)) {
 			$exif['height'] = (string) (int) $height;
 		}
-		if (($rotation = vjs_mediainfo_field($video, 'Rotation')) !== null && (int) round((float) $rotation) !== 0) {
-			if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php')) {
-				include_once PHPWG_ROOT_PATH . 'admin/include/image.class.php';
-			}
-			if (class_exists('pwg_image')) {
-				$exif['rotation'] = pwg_image::get_rotation_code_from_angle((int) round((float) $rotation));
-			}
+		if (($rotation = vjs_mediainfo_field($video, 'Rotation')) !== null && is_numeric($rotation)) {
+			// MediaInfo reports CW degrees -> normalize to Piwigo's native CCW rotation code (0..3)
+			$exif['rotation'] = vjs_normalize_rotation_to_piwigo_ccw((float) $rotation, true);
 		}
-		if (($recordedDate = vjs_mediainfo_field($general, 'Recorded_Date')) !== null) {
-			$exif['date_creation'] = $recordedDate;
+
+		$parsedDate = vjs_parse_safe_date(vjs_mediainfo_field($general, 'Recorded_Date'));
+		if ($parsedDate === null) {
+			$parsedDate = vjs_parse_safe_date(vjs_mediainfo_field($general, 'Encoded_Date'));
 		}
-		if (!isset($exif['date_creation']) && ($encodedDate = vjs_mediainfo_field($general, 'Encoded_Date')) !== null) {
-			$ts = strtotime($encodedDate);
-			if ($ts !== false) {
-				$exif['date_creation'] = date('Y-m-d H:i:s', $ts);
-			}
+		if ($parsedDate !== null) {
+			$exif['date_creation'] = $parsedDate;
 		}
+
 		$gps = vjs_mediainfo_field($general, 'xyz') ?? vjs_mediainfo_field($general, 'comapplequicktimelocationISO6709');
 		if ($gps !== null) {
-			$value = preg_split('/(\+|\-|\/)/', $gps, -1, PREG_SPLIT_DELIM_CAPTURE);
-			if (is_array($value) && isset($value[1], $value[2], $value[3], $value[4]) && is_numeric($value[2]) && is_numeric($value[4])) {
-				$exif['latitude'] = $value[1] . $value[2];
-				$exif['longitude'] = $value[3] . $value[4];
-			}
-			if (($altitude = vjs_iso6709_altitude($gps)) !== '') {
-				$exif['GPSAltitude'] = $altitude;
+			$parsedGps = vjs_parse_iso6709($gps);
+			if ($parsedGps !== null) {
+				$exif['latitude'] = $parsedGps['lat'];
+				$exif['longitude'] = $parsedGps['lon'];
+				if ($parsedGps['alt'] !== null) {
+					$exif['GPSAltitude'] = $parsedGps['alt'];
+				}
 			}
 		}
 
@@ -222,8 +225,9 @@ if (!function_exists('vjs_probe_mediainfo')) {
 			$exif['MIMEtype'] = $mime;
 		}
 		if (($duration = vjs_mediainfo_field($general, 'Duration')) !== null && is_numeric($duration)) {
+			// Legacy MediaInfo < 18 (<File>) outputs milliseconds; modern <media> outputs seconds
 			$durSec = $isLegacySchema ? ((float) $duration) / 1000.0 : (float) $duration;
-			if ($durSec > 0.0) {
+			if ($durSec > 0.0 && is_finite($durSec)) {
 				$exif['Duration'] = formatDuration($durSec);
 				$exif['DurationSeconds'] = round($durSec, 3);
 			}
@@ -241,8 +245,11 @@ if (!function_exists('vjs_probe_mediainfo')) {
 		if (($videoBitrate = vjs_mediainfo_field($video, 'BitRate')) !== null) {
 			$exif['VideoBitrate'] = $videoBitrate;
 		}
-		if (($frameRate = vjs_mediainfo_field($video, 'FrameRate')) !== null && is_numeric($frameRate)) {
-			$exif['VideoFrameRate'] = round((float) $frameRate, 2) . ' fps';
+		if (($frameRate = vjs_mediainfo_field($video, 'FrameRate')) !== null) {
+			$fps = vjs_parse_rational($frameRate);
+			if ($fps !== null && $fps > 0.0 && $fps <= 1000.0) {
+				$exif['VideoFrameRate'] = round($fps, 2) . ' fps';
+			}
 		}
 		if (($videoCodecId = vjs_mediainfo_field($video, 'CodecID')) !== null) {
 			$exif['VideoCodecID'] = $videoCodecId;
@@ -262,7 +269,7 @@ if (!function_exists('vjs_probe_mediainfo')) {
 			$exif['AudioChannels'] = $channels;
 		}
 		if (($samplingRate = vjs_mediainfo_field($audio, 'SamplingRate')) !== null && is_numeric($samplingRate)) {
-			$exif['AudioSampleRate'] = ((float) $samplingRate / 1000) . ' kHz';
+			$exif['AudioSampleRate'] = round(((float) $samplingRate) / 1000.0, 2) . ' kHz';
 		}
 
 		/* Title, Author, etc. */
@@ -324,7 +331,38 @@ if (!function_exists('vjs_probe_mediainfo')) {
 			$exif['Model'] .= ' ' . $software;
 		}
 
-		return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
+		return [
+			'exif'     => vjs_filter_empty_preserve_zero($exif),
+			'warnings' => $warnings,
+			'errors'   => $errors,
+		];
+	}
+}
+
+if (!function_exists('vjs_probe_mediainfo')) {
+	/**
+	 * Extracts video metadata via VjsProcessRunner::probeWithMediaInfo() without shell calls,
+	 * process-global environment mutation, or fatal exits.
+	 *
+	 * @return array{exif: array<string, mixed>, warnings: list<string>, errors: list<string>}
+	 */
+	function vjs_probe_mediainfo(string $mediainfoBin, string $filename): array
+	{
+		if (!class_exists('SimpleXMLElement')) {
+			return ['exif' => [], 'warnings' => [l10n('SYNC_MEDIAINFO_ERROR')], 'errors' => []];
+		}
+
+		$res = VjsProcessRunner::probeWithMediaInfo($mediainfoBin, $filename);
+		if (!$res->succeeded() || trim($res->stdout) === '') {
+			$detail = $res->error !== null && $res->error !== '' ? ' (' . $res->error . ')' : '';
+			return [
+				'exif'     => [],
+				'warnings' => [],
+				'errors'   => ['MediaInfo error reading file: ' . basename($filename) . $detail],
+			];
+		}
+
+		return vjs_parse_mediainfo_xml($res->stdout, basename($filename));
 	}
 }
 
@@ -334,6 +372,7 @@ if (
 	&& !empty($sync_options['mediainfo']) && is_string($sync_options['mediainfo'])
 	&& isset($filename) && is_string($filename)
 ) {
+	unset($general, $video, $audio);
 	if (!isset($exif) || !is_array($exif)) {
 		$exif = [];
 	}
@@ -347,4 +386,5 @@ if (
 	$exif = array_merge($exif, $vjsMediaInfoRes['exif']);
 	$warnings = array_merge($warnings, $vjsMediaInfoRes['warnings']);
 	$errors = array_merge($errors, $vjsMediaInfoRes['errors']);
+	unset($vjsMediaInfoRes);
 }
