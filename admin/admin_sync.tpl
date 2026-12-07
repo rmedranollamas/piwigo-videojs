@@ -87,9 +87,9 @@ jQuery(".showInfo").tipTip({
 <div class="vjs_layout">
   <legend>{'STATS'|@translate}</legend>
   <ul>
-    <li class="update_summary_new">{$NB_VIDEOS} {'VIDEOS'|@translate}</li>
-    <li class="update_summary_new">{$NB_VIDEOS_THUMB} {'VIDEOS_THUMB'|@translate}</li>
-    <li class="update_summary_new">{$NB_VIDEOS_GEOTAGGED} {'VIDEOS_GEOTAGGED'|@translate}</li>
+    <li class="update_summary_new">{$NB_VIDEOS|escape:'html'} {'VIDEOS'|@translate}</li>
+    <li class="update_summary_new">{$NB_VIDEOS_THUMB|escape:'html'} {'VIDEOS_THUMB'|@translate}</li>
+    <li class="update_summary_new">{$NB_VIDEOS_GEOTAGGED|escape:'html'} {'VIDEOS_GEOTAGGED'|@translate}</li>
   </ul>
 </div>
 
@@ -97,12 +97,12 @@ jQuery(".showInfo").tipTip({
 <div class="vjs_layout">
   <legend>{'SYNC_RESULTS'|@translate}</legend>
   <ul>
-    <li class="update_summary_new">{$update_result.NB_ELEMENTS_CANDIDATES} {'SYNC_DETECTED'|@translate}</li>
-    <li class="update_summary_new">{$update_result.NB_ELEMENTS_EXIF} {'SYNC_METADATA_ADDED'|@translate}</li>
-    <li class="update_summary_new">{$update_result.NB_ELEMENTS_POSTER} {'SYNC_POSTERS_NEW'|@translate}</li>
-    <li class="update_summary_new">{$update_result.NB_ELEMENTS_THUMB} {'SYNC_THUMBS_NEW'|@translate}</li>
-    <li class="update_summary_new">{$update_result.NB_WARNINGS} {'SYNC_WARNINGS_COUNT'|@translate}</li>
-    <li class="update_summary_err">{$update_result.NB_ERRORS} {'SYNC_ERROR_COUNT'|@translate}</li>
+    <li class="update_summary_new">{$update_result.NB_ELEMENTS_CANDIDATES|escape:'html'} {'SYNC_DETECTED'|@translate}</li>
+    <li class="update_summary_new">{$update_result.NB_ELEMENTS_EXIF|escape:'html'} {'SYNC_METADATA_ADDED'|@translate}</li>
+    <li class="update_summary_new">{$update_result.NB_ELEMENTS_POSTER|escape:'html'} {'SYNC_POSTERS_NEW'|@translate}</li>
+    <li class="update_summary_new">{$update_result.NB_ELEMENTS_THUMB|escape:'html'} {'SYNC_THUMBS_NEW'|@translate}</li>
+    <li class="update_summary_new">{$update_result.NB_WARNINGS|escape:'html'} {'SYNC_WARNINGS_COUNT'|@translate}</li>
+    <li class="update_summary_err">{$update_result.NB_ERRORS|escape:'html'} {'SYNC_ERROR_COUNT'|@translate}</li>
   </ul>
 
 {if not empty($sync_errors)}
@@ -110,7 +110,7 @@ jQuery(".showInfo").tipTip({
   <div class="vjs_errors">
     <ul>
       {foreach from=$sync_errors item=error}
-      <li>{$error}</li>
+      <li>{$error|escape:'html'}</li>
       {/foreach}
     </ul>
   </div>
@@ -121,7 +121,7 @@ jQuery(".showInfo").tipTip({
   <div class="vjs_warnings">
     <ul>
       {foreach from=$sync_warnings item=warning}
-      <li>{$warning}</li>
+      <li>{$warning|escape:'html'}</li>
       {/foreach}
     </ul>
   </div>
@@ -134,24 +134,24 @@ jQuery(".showInfo").tipTip({
 		<ul>
 			{foreach from=$infos key=name item=detail}
 			    {if $name == 'file'}
-			    	<li>{'VIDEO'|@translate}: {$detail}</li>
+			    	<li>{'VIDEO'|@translate}: {$detail|escape:'html'}</li>
 			    {else}
 			    	<ul style="list-style-type:circle;">
 					{if $name == 'metadataCount'}
-						<li>{'METADATA_COUNT'|@translate} {$detail}</li>
+						<li>{'METADATA_COUNT'|@translate} {$detail|escape:'html'}</li>
 					{else if $name == 'metadata'}
-						<li>{'SYNC_METADATA'|@translate}: {$detail}</li> 
+						<li>{'SYNC_METADATA'|@translate}: {$detail|escape:'html'}</li> 
 					{else if $name == 'poster'}
-						<li>{'POSTER'|@translate}: {$detail}</li>
+						<li>{'POSTER'|@translate}: {$detail|escape:'html'}</li>
 					{else if $name == 'thumbnails'}
 						<li>{'SYNC_THUMB'|@translate}:</li>
 						<ul style="list-style-type:none;">
 							{foreach from=$detail item=thumb}
-								<li>{$thumb}</li>
+								<li>{$thumb|escape:'html'}</li>
 							{/foreach}
 						</ul>
 					{else}
-						<li>{$name}: {$detail}</li>
+						<li>{$name|escape:'html'}: {$detail|escape:'html'}</li>
 					{/if}
 			    	</ul>
 				{/if}
@@ -165,6 +165,7 @@ jQuery(".showInfo").tipTip({
 {/if}
 
 <form action="" method="post" id="update" oninput="thumbsecValue.value=thumbsec.value">
+  <input type="hidden" name="pwg_token" value="{$PWG_TOKEN|escape:'html'}"/>
 
   <fieldset id="syncmeta">
     <legend>{'SYNC_METADATA'|@translate}</legend>
@@ -174,7 +175,7 @@ jQuery(".showInfo").tipTip({
 	  </li>
       <li>
 		<label><input type="checkbox" name="metadata" value="1" {if $metadata}checked="checked"{/if} /> {'Synchronize metadata'|@translate}</label>
-		<a class="icon-info-circled-1" title="{'SYNC_METADATA_DESC'|@translate}"></a>
+		<a class="icon-info-circled-1" title="{'SYNC_METADATA_DESC'|@translate|escape:'html'}"></a>
       </li>
     </ul>
   </fieldset>
@@ -184,7 +185,7 @@ jQuery(".showInfo").tipTip({
     <ul>
       <li>
 		<label><input type="checkbox" name="representative" value="1" {if $representative}checked="checked"{/if} /> <span class="property">{'SYNC_REPRESENTATIVES'|@translate} </span></label>
-		<a class="icon-info-circled-1" title="{'SYNC_REPRESENTATIVES_DESC'|@translate}"></a>
+		<a class="icon-info-circled-1" title="{'SYNC_REPRESENTATIVES_DESC'|@translate|escape:'html'}"></a>
       </li>
       <li>
         <strong>{'SYNC_POSTER_REQUIRE'|@translate}</strong>
@@ -192,23 +193,23 @@ jQuery(".showInfo").tipTip({
       <li>
 		<label><input type="checkbox" name="poster" value="1" {if $poster}checked="checked"{/if} /> {'SYNC_POSTER'|@translate}</label>
 		<!-- <input type="range" name="postersec" value="4" min="0" max="60" step="1"/> -->
-		<input type="text" name="postersec" value="{$postersec}" size="2" required/>
-		<a class="icon-info-circled-1" title="{'SYNC_POSTER_DESC'|@translate}"></a>
+		<input type="text" name="postersec" value="{$postersec|escape:'html'}" size="2" required/>
+		<a class="icon-info-circled-1" title="{'SYNC_POSTER_DESC'|@translate|escape:'html'}"></a>
       </li>
       <li>
 		<label><input type="checkbox" name="posteroverwrite" value="1" {if $posteroverwrite}checked="checked"{/if}> {'SYNC_POSTEROVERWRITE'|@translate}</label>
-		<a class="icon-info-circled-1" title="{'SYNC_POSTEROVERWRITE_DESC'|@translate}"></a>
+		<a class="icon-info-circled-1" title="{'SYNC_POSTEROVERWRITE_DESC'|@translate|escape:'html'}"></a>
       </li>
       <li>
 		<label><span class="property">{'SYNC_OUTPUT'|@translate} </span></label>
 		<label><input type="radio" name="output" value="jpg" {if $output=="jpg"}checked="checked"{/if}/> JPG</label>
 		<label><input type="radio" name="output" value="png" {if $output=="png"}checked="checked"{/if}/> PNG</label>
-		<a class="icon-info-circled-1" title="{'SYNC_OUTPUT_DESC'|@translate}"></a>
+		<a class="icon-info-circled-1" title="{'SYNC_OUTPUT_DESC'|@translate|escape:'html'}"></a>
       </li>
       <li>
 		<label><input type="checkbox" name="posteroverlay" value="1" {if $posteroverlay}checked="checked"{/if}/> {'SYNC_POSTEROVERLAY'|@translate}</label>
-		<a class="icon-info-circled-1" title="{'SYNC_POSTEROVERLAY_DESC'|@translate}"></a>
-		<a class="showInfo" title="<img src='{$VIDEOJS_PATH}admin/example-frame.jpg'>">i</a>
+		<a class="icon-info-circled-1" title="{'SYNC_POSTEROVERLAY_DESC'|@translate|escape:'html'}"></a>
+		<a class="showInfo" title="<img src='{$VIDEOJS_PATH|escape:'html'}admin/example-frame.jpg'>">i</a>
       </li>
     </ul>
   </fieldset>
@@ -221,19 +222,19 @@ jQuery(".showInfo").tipTip({
 	  </li>
       <li>
 		<label><input type="checkbox" name="thumb" value="1" {if $thumb}checked="checked"{/if}/> {'SYNC_THUMBSEC'|@translate}</label>
-		<input class="range-input" type="range" id="thumbsec" name="thumbsec" value="{$thumbsec}" min="1" max="60" step="1"/>
-		<output name="thumbsecValue" for="thumbsec">{$thumbsec}</output>
+		<input class="range-input" type="range" id="thumbsec" name="thumbsec" value="{$thumbsec|escape:'html'}" min="1" max="60" step="1"/>
+		<output name="thumbsecValue" for="thumbsec">{$thumbsec|escape:'html'}</output>
 		<!-- <input type="text" name="thumbsec" value="5" size="2" required/> -->
-		<a class="icon-info-circled-1" title="{'SYNC_THUMBSEC_DESC'|@translate}"></a>
+		<a class="icon-info-circled-1" title="{'SYNC_THUMBSEC_DESC'|@translate|escape:'html'}"></a>
       </li>
       <li>
 		<label><input type="checkbox" name="thumboverwrite" value="1" {if isset($thumboverwrite) and $thumboverwrite}checked="checked"{/if}> {'SYNC_THUMBOVERWRITE'|@translate}</label>
-		<a class="icon-info-circled-1" title="{'SYNC_THUMBOVERWRITE_DESC'|@translate}"></a>
+		<a class="icon-info-circled-1" title="{'SYNC_THUMBOVERWRITE_DESC'|@translate|escape:'html'}"></a>
       </li>
       <li>
 		<label>{'SYNC_THUMBSIZE'|@translate}</label>
-		<input type="text" name="thumbsize" value="{$thumbsize}" size="6" placeholder="120x68" required/>
-		<a class="icon-info-circled-1" title="{'SYNC_THUMBSIZE_DESC'|@translate}"></a>
+		<input type="text" name="thumbsize" value="{$thumbsize|escape:'html'}" size="6" placeholder="120x68" required/>
+		<a class="icon-info-circled-1" title="{'SYNC_THUMBSIZE_DESC'|@translate|escape:'html'}"></a>
       </li>
     </ul>
   </fieldset>
@@ -250,15 +251,16 @@ jQuery(".showInfo").tipTip({
     <ul>
       <li>
 		<select class="categoryList" name="cat_id" size="10">
-		{html_options options=$categories selected=$categories_selected}
+		  <option value="0"{if empty($categories_selected) or $categories_selected.0 == 0} selected="selected"{/if}>{'All albums'|@translate|escape:'html'}</option>
+		  {html_options options=$categories selected=$categories_selected}
 		</select>
       </li>
       <li>
-        <label><input type="checkbox" name="subcats_included" value="1" {$SUBCATS_INCLUDED_CHECKED} /> {'Search in sub-albums'|@translate}</label></li>
+        <label><input type="checkbox" name="subcats_included" value="1" {if !empty($subcats_included)}checked="checked"{/if} /> {'Search in sub-albums'|@translate}</label></li>
       </ul>
   </fieldset>
 
   <p>
-    <input type="submit" value="{'Submit'|@translate}" name="submit">
+    <input type="submit" value="{'Submit'|@translate|escape:'html'}" name="submit">
   </p>
 </form>

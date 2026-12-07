@@ -31,39 +31,72 @@ if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 check_status(ACCESS_ADMINISTRATOR);
 
 // Fetch the template.
-global $template, $conf, $lang;
+global $template, $conf, $lang, $page;
 
-include_once(PHPWG_ROOT_PATH.'admin/include/tabsheet.class.php');
+if (!class_exists('tabsheet') && is_file(PHPWG_ROOT_PATH.'admin/include/tabsheet.class.php'))
+{
+	include_once(PHPWG_ROOT_PATH.'admin/include/tabsheet.class.php');
+}
+
+if (!function_exists('vjs_resolve_admin_tab'))
+{
+	function vjs_resolve_admin_tab($requested_tab, array $conf): string
+	{
+		$allowed_tabs = array('config');
+		if (!empty($conf['enable_synchronization']))
+		{
+			$allowed_tabs[] = 'sync';
+		}
+
+		if (!is_string($requested_tab) || !in_array($requested_tab, $allowed_tabs, true))
+		{
+			return 'config';
+		}
+
+		return $requested_tab;
+	}
+}
 
 // Add the template to the global template
 $template->set_filename('plugin_admin_content', dirname(__FILE__).'/admin.tpl');
 
-if (!isset($_GET['tab']))
-  $page['tab'] = 'config';
-else
-  $page['tab'] = $_GET['tab'];
+$requested_tab = isset($_GET['tab']) ? $_GET['tab'] : 'config';
+$page['tab'] = vjs_resolve_admin_tab($requested_tab, is_array($conf) ? $conf : array());
 
 $my_base_url = get_admin_plugin_menu_link(__FILE__);
 
 $tabsheet = new tabsheet();
-$tabsheet->add( 'config', '<span class="icon-cog"></span>'.l10n('Configuration'), add_url_params($my_base_url, array('tab'=>'config')));
+$tabsheet->add(
+	'config',
+	'<span class="icon-cog"></span>'.l10n('Configuration'),
+	add_url_params($my_base_url, array('tab' => 'config'))
+);
 // Disable sync if global setting say so, http://piwigo.org/forum/viewtopic.php?id=22376
-if ($conf['enable_synchronization'])
+if (!empty($conf['enable_synchronization']))
 {
-	$tabsheet->add( 'sync', '<span class="icon-arrows-cw"></span>'.l10n('Synchronize'), add_url_params($my_base_url, array('tab'=>'sync')));
+	$tabsheet->add(
+		'sync',
+		'<span class="icon-arrows-cw"></span>'.l10n('Synchronize'),
+		add_url_params($my_base_url, array('tab' => 'sync'))
+	);
 }
-
-// Tab to handle external video like Vimeo or YouTube via videosjs-plugins
-// https://github.com/videojs/video.js/wiki/Plugins
-//$tabsheet->add( 'tech', l10n('Add video'), add_url_params( $my_base_url, array('tab'=>'tech') ) );
 
 $tabsheet->select($page['tab']);
 $tabsheet->assign();
 
-$my_base_url = $tabsheet->sheets[ $page['tab'] ]['url'];
-$template->set_filename( 'tab_data', dirname(__FILE__).'/admin_'.$page['tab'].'.tpl' );
-include_once( dirname(__FILE__).'/admin_'.$page['tab'].'.php');
-$template->assign_var_from_handle( 'TAB_DATA', 'tab_data');
+$tab_map = array(
+	'config' => array(__DIR__.'/admin_config.tpl', __DIR__.'/admin_config.php'),
+	'sync'   => array(__DIR__.'/admin_sync.tpl',   __DIR__.'/admin_sync.php'),
+);
+list($tab_tpl, $tab_php) = $tab_map[$page['tab']];
+
+if (isset($tabsheet->sheets[$page['tab']]['url']))
+{
+	$my_base_url = $tabsheet->sheets[$page['tab']]['url'];
+}
+$template->set_filename('tab_data', $tab_tpl);
+include_once($tab_php);
+$template->assign_var_from_handle('TAB_DATA', 'tab_data');
 // Assign the template contents to ADMIN_CONTENT
 $template->assign_var_from_handle('ADMIN_CONTENT', 'plugin_admin_content');
 

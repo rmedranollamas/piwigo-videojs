@@ -30,158 +30,212 @@ if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 // Check access and exit when user status is not ok
 check_status(ACCESS_ADMINISTRATOR);
 
-if (!isset($_GET['image_id']) or !isset($_GET['section']))
-{
-    die('Invalid data!');
-}
+// Mandatory strict PATTERN_ID validation (fixes SEC-MISSED-005)
+check_input_parameter('image_id', $_GET, false, PATTERN_ID, true);
+$image_id = (int) $_GET['image_id'];
 
-check_input_parameter('image_id', $_GET, false, PATTERN_ID);
+require_once dirname(__DIR__) . '/include/VjsMetadataCodec.php';
+require_once dirname(__DIR__) . '/include/VjsSyncOptions.php';
+require_once dirname(__DIR__) . '/include/function_common.php';
+require_once __DIR__ . '/admin_batchmanager.php';
 
-$admin_photo_base_url = get_root_url().'admin.php?page=photo-'.$_GET['image_id'];
-$self_url = get_root_url().'admin.php?page=plugin&amp;section=piwigo-videojs/admin/admin_photo.php&amp;image_id='.$_GET['image_id'];
-$delete_url = get_root_url().'admin.php?page=plugin&amp;section=piwigo-videojs/admin/admin_photo.php&amp;delete_extra=1&amp;image_id='.$_GET['image_id'].'&amp;pwg_token='.get_pwg_token();
+$plugin_dir = basename(dirname(__DIR__));
+$admin_photo_base_url = get_root_url() . 'admin.php?page=photo-' . $image_id;
+$self_url = get_root_url() . 'admin.php?page=plugin&section='
+    . rawurlencode($plugin_dir . '/admin/admin_photo.php')
+    . '&image_id=' . $image_id;
 
 global $template, $page, $conf, $prefixeTable;
 
-include_once(PHPWG_ROOT_PATH.'admin/include/functions.php');
-include_once(PHPWG_ROOT_PATH.'admin/include/image.class.php');
-include_once(PHPWG_ROOT_PATH.'admin/include/tabsheet.class.php');
+if (is_file(PHPWG_ROOT_PATH . 'admin/include/functions.php'))
+{
+    include_once(PHPWG_ROOT_PATH . 'admin/include/functions.php');
+}
+if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php'))
+{
+    include_once(PHPWG_ROOT_PATH . 'admin/include/image.class.php');
+}
+if (!class_exists('tabsheet') && is_file(PHPWG_ROOT_PATH . 'admin/include/tabsheet.class.php'))
+{
+    include_once(PHPWG_ROOT_PATH . 'admin/include/tabsheet.class.php');
+}
+
 $tabsheet = new tabsheet();
 $tabsheet->set_id('photo');
 $tabsheet->select('videojs');
 $tabsheet->assign();
 
 $template->set_filenames(
-  array(
-    'plugin_admin_content' => dirname(__FILE__).'/admin_photo.tpl'
+    array(
+        'plugin_admin_content' => dirname(__FILE__) . '/admin_photo.tpl'
     )
-  );
+);
 
 // Get image details if video type
-$query = "SELECT * FROM ".IMAGES_TABLE." WHERE ".SQL_VIDEOS." AND id = ".$_GET['image_id'].";";
+$query = 'SELECT * FROM ' . IMAGES_TABLE . ' WHERE ' . SQL_VIDEOS . ' AND id = ' . $image_id . ';';
 $picture = pwg_db_fetch_assoc(pwg_query($query));
 
 // Ensure we have an image path
-if (!isset($picture['path'])) {
-    die("Error reading file id: '". $_GET['image_id']."'");
+if (!is_array($picture) || !isset($picture['path']))
+{
+    access_denied();
+    return;
 }
 
-// Delete the extra data
-if (isset($_GET['delete_extra']) and $_GET['delete_extra'] == 1)
+// Delete the extra data — strictly POST-only with CSRF check (fixes SEC-EXEC-017)
+if (isset($_POST['vjs_delete_extra']))
 {
     check_pwg_token();
-    vjs_begin_delete_elements(array($picture['id']));
-    array_push( $page['infos'], 'Thumbnails and Subtitle and extra videos source deleted');
+    vjs_begin_delete_elements(array((int) $picture['id']));
+    if (!isset($page['infos']) || !is_array($page['infos']))
+    {
+        $page['infos'] = array();
+    }
+    $page['infos'][] = 'Thumbnails and Subtitle and extra videos source deleted';
+    if (isset($_SESSION) && is_array($_SESSION))
+    {
+        $_SESSION['page_infos'][] = 'Thumbnails and Subtitle and extra videos source deleted';
+    }
+    redirect($self_url);
+    return;
 }
 
 // Set the video orientation (database only, no action done on the video)
-if (isset($_POST['videojs_rotate']) and isset($_POST['angle']))
+if (isset($_POST['videojs_rotate']) && isset($_POST['angle']))
 {
     check_pwg_token();
 
-    if (!is_numeric($_POST['angle']))
+    if (!is_scalar($_POST['angle']) || !is_numeric($_POST['angle']))
     {
-        die('Invalid data!');
+        access_denied();
+        return;
     }
 
-    $rotation_code = pwg_image::get_rotation_code_from_angle($_POST['angle']);
-    $query = "UPDATE ".IMAGES_TABLE." SET rotation='".$rotation_code."', `date_metadata_update`=CURDATE() WHERE `id`=".$picture['id'].";";
+    $rotation_code = (int) pwg_image::get_rotation_code_from_angle($_POST['angle']);
+    $picture_id = (int) $picture['id'];
+    $query = 'UPDATE ' . IMAGES_TABLE . " SET rotation='" . $rotation_code . "', `date_metadata_update`=CURDATE() WHERE `id`=" . $picture_id . ';';
     pwg_query($query);
 
     // Delete previous derivatives
     delete_element_derivatives($picture);
 
-    array_push($page['infos'], l10n('The photo was updated'));
+    if (!isset($page['infos']) || !is_array($page['infos']))
+    {
+        $page['infos'] = array();
+    }
+    $page['infos'][] = l10n('The photo was updated');
 
     // Reload the picture with its new orientation
-    $query = "SELECT * FROM ".IMAGES_TABLE." WHERE ".SQL_VIDEOS." AND id = ".$_GET['image_id'].";";
+    $query = 'SELECT * FROM ' . IMAGES_TABLE . ' WHERE ' . SQL_VIDEOS . ' AND id = ' . $image_id . ';';
     $picture = pwg_db_fetch_assoc(pwg_query($query));
 }
 
-// Get user's sync options
-$sync_options = $conf['vjs_sync'];
+// Get user's sync options safely
+$syncOptsObj = VjsSyncOptions::fromConfig($conf['vjs_sync'] ?? array());
+$sync_options = $syncOptsObj->toRuntimeArray();
 
 // Sync metadata, posters and thumbnails as requested, share code
 if (isset($_POST['vjs_sync']))
 {
     check_pwg_token();
 
-    $sync_options = vjs_sync_options_from_post($sync_options);
+    $parseWarnings = array();
+    $sync_options = vjs_sync_options_from_post($syncOptsObj, $parseWarnings);
     $sync_options['subcats_included'] = false;
 
-    $query = "SELECT * FROM ".IMAGES_TABLE." WHERE ".SQL_VIDEOS." AND id = ".$_GET['image_id'].";";
-    require_once(dirname(__FILE__).'/../include/function_sync.php');
-    $page['errors'] = $errors;
-    $page['warnings'] = $warnings;
-    $page['infos'] = $infos;
+    $query = 'SELECT * FROM ' . IMAGES_TABLE . ' WHERE ' . SQL_VIDEOS . ' AND id = ' . $image_id . ';';
+    if (!function_exists('vjs_run_sync'))
+    {
+        $savedQuery = $query;
+        unset($query);
+        require_once dirname(__DIR__) . '/include/function_sync.php';
+        $query = $savedQuery;
+    }
+    $syncResult = vjs_run_sync($query, $sync_options, $parseWarnings);
+    $escapeMsg = static function ($m): string {
+        return htmlspecialchars((string) $m, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    };
+    $page['errors'] = array_map($escapeMsg, $syncResult['errors']);
+    $page['warnings'] = array_map($escapeMsg, $syncResult['warnings']);
+    $page['infos'] = array_map($escapeMsg, $syncResult['infos']);
 
     // Reload the picture, its poster may have changed
-    $query = "SELECT * FROM ".IMAGES_TABLE." WHERE ".SQL_VIDEOS." AND id = ".$_GET['image_id'].";";
+    $query = 'SELECT * FROM ' . IMAGES_TABLE . ' WHERE ' . SQL_VIDEOS . ' AND id = ' . $image_id . ';';
     $picture = pwg_db_fetch_assoc(pwg_query($query));
 }
 
-// Fetch metadata from db
+// Fetch metadata from db using VjsMetadataCodec::decode() (safe JSON/legacy codec)
 $exif = array();
-$query = "SELECT * FROM ".$prefixeTable."image_videojs WHERE `id`=".$_GET['image_id'].";";
+$query = 'SELECT * FROM ' . $prefixeTable . 'image_videojs WHERE `id`=' . $image_id . ';';
 $result = pwg_query($query);
 $videojs_metadata = pwg_db_fetch_assoc($result);
-if (isset($videojs_metadata) and isset($videojs_metadata['metadata']))
+if (is_array($videojs_metadata) && isset($videojs_metadata['metadata']))
 {
-    $video_metadata = unserialize($videojs_metadata['metadata']);
-    //print_r($video_metadata);
-    $exif = $video_metadata;
-    // Add some value by human readable string
-    if (isset($exif['width']) and isset($exif['height']))
+    $video_metadata = VjsMetadataCodec::decode($videojs_metadata['metadata']);
+    foreach ($video_metadata as $metaKey => $metaVal)
     {
-        $exif['Resolution'] = $exif['width'] ."x". $exif['height'];
+        if (is_array($metaVal))
+        {
+            $exif[$metaKey] = VjsMetadataCodec::encode($metaVal);
+        }
+        elseif (is_scalar($metaVal) || $metaVal === null)
+        {
+            $exif[$metaKey] = (string) $metaVal;
+        }
     }
-    include_once(PHPWG_ROOT_PATH.'admin/include/image.class.php');
-    isset($exif['rotation']) and $exif['rotation'] = pwg_image::get_rotation_angle_from_code($exif['rotation']) ."°";
+    // Add some value by human readable string
+    if (isset($exif['width']) && isset($exif['height']))
+    {
+        $exif['Resolution'] = $exif['width'] . 'x' . $exif['height'];
+    }
+    if (isset($exif['rotation']))
+    {
+        $exif['rotation'] = pwg_image::get_rotation_angle_from_code($exif['rotation']) . '°';
+    }
     ksort($exif);
 }
 
 // Try to find multiple video sources
-// global $logger;
+$infos = array();
+$videossrc = array();
 $output_dir = dirname($picture['path']) . '/pwg_representative/';
 $parts = pathinfo($picture['path']);
-$extension = $parts['extension'];
+$filename_base = isset($parts['filename']) ? $parts['filename'] : '';
 $vjs_extensions = array('ogg', 'ogv', 'mp4', 'm4v', 'webm', 'webmv');
-$files_ext = array_merge(array(), $vjs_extensions, array_map('strtoupper', $vjs_extensions) );
+$files_ext = array_merge(array(), $vjs_extensions, array_map('strtoupper', $vjs_extensions));
+
 // Add the current file in array
 $videossrc[] = embellish_url($picture['path']);
-foreach ($files_ext as $file_ext) {
-    $file = $output_dir.$parts['filename'].'.'.$file_ext;
-    if (file_exists($file)){
-        $videossrc[] = embellish_url($output_dir.$parts['filename'].'.'.$file_ext);
+foreach ($files_ext as $file_ext)
+{
+    $file = $output_dir . $filename_base . '.' . $file_ext;
+    if (file_exists($file))
+    {
+        $videossrc[] = embellish_url($output_dir . $filename_base . '.' . $file_ext);
     }
 }
-//print_r($videossrc);
 $infos['videoCount'] = count($videossrc);
 $infos['videos'] = $videossrc;
 
 /* Try to guess the poster extension */
 $poster = '';
+$representative_ext = isset($picture['representative_ext']) ? (string) $picture['representative_ext'] : '';
 $extensions = array('jpg', 'jpeg', 'png', 'gif');
 foreach ($extensions as $extension)
 {
     /* Extension in lowercase */
-    $ilcfile = $output_dir.$parts['filename'].'.'.strtolower($extension);
-//    $logger->debug('photo: $ilcfile = '.$ilcfile);
+    $ilcfile = $output_dir . $filename_base . '.' . strtolower($extension);
     if (is_file($ilcfile))
     {
         $poster = $ilcfile;
-//        $logger->debug('photo: $poster[] = '.$ilcfile);
         break;
     }
-    
+
     /* Extension in uppercase */
-    $iucfile = $output_dir.$parts['filename'].'.'.strtoupper($extension);
-//    $logger->debug('photo: $iucfile = '.$iucfile);
-    if (is_file($iucfile) and $representative_ext != $extension)
+    $iucfile = $output_dir . $filename_base . '.' . strtoupper($extension);
+    if (is_file($iucfile) && $representative_ext !== $extension)
     {
-        /* We have a poster, create query for updating the database */
         $poster = $iucfile;
-//        $logger->debug('photo: $poster[] = '.$iucfile);
         break;
     }
 }
@@ -191,67 +245,70 @@ if (strlen($poster) > 0)
 {
     $poster = embellish_url($poster);
 }
-//print $poster;
 $infos['poster'] = $poster;
 
 /* Thumbnail videojs plugin */
-$filematch = $output_dir.$parts['filename'].'-th_*';
+$filematch = $output_dir . $filename_base . '-th_*';
 $matches = glob($filematch);
 $thumbnails = array();
-$sort = array(); // A list of sort columns and their data to pass to array_multisort
-if ( is_array ( $matches ) and !empty($matches) ) {
-    foreach ( $matches as $filename) {
-         $ext = explode("-th_", $filename);
-         $second = explode(".", $ext[1]);
-         $thumbnails[] = array(
-                   'second' => $second[0],
-                   'source' => embellish_url($filename)
-                );
-         $sort['second'][$second[0]] = $second[0];
+$sort = array();
+if (is_array($matches) && !empty($matches))
+{
+    foreach ($matches as $filename)
+    {
+        $ext = explode('-th_', $filename);
+        if (!isset($ext[1]))
+        {
+            continue;
+        }
+        $second = explode('.', $ext[1]);
+        $secVal = (int) $second[0];
+        $thumbnails[] = array(
+            'second' => $secVal,
+            'source' => embellish_url($filename)
+        );
+        $sort['second'][] = $secVal;
     }
 }
-//print_r($thumbnails);
 // Sort thumbnails by second
-!empty($sort['second']) and array_multisort($sort['second'], SORT_ASC, $thumbnails);
+if (!empty($sort['second']))
+{
+    array_multisort($sort['second'], SORT_ASC, $thumbnails);
+}
 $infos['thumbnailCount'] = count($thumbnails);
 $infos['thumbnails'] = $thumbnails;
 
 /* Try to find WebVTT */
-$file = $output_dir.$parts['filename'].'.vtt';
-file_exists($file) ? $subtitle = embellish_url(get_gallery_home_url() .$file) : $subtitle = null;
+$file = $output_dir . $filename_base . '.vtt';
+$subtitle = file_exists($file) ? embellish_url(get_root_url() . $file) : null;
 if (isset($subtitle))
 {
     $infos['subtitle'] = $subtitle;
 }
 
-/*
-$infos = array_merge(
-                array(l10n('VIDEO_SRC') => count($videossrc)),
-                array('videos' => $videossrc),
-                array('poster' => $poster),
-                array(l10n('SYNC_THUMB') => count($thumbnails)),
-                array('thumbnails' => $thumbnails),
-                array('Subtitle' => $subtitle)
-            );
-//print_r($infos); */
+$tn_src = method_exists('DerivativeImage', 'thumb_url')
+    ? DerivativeImage::thumb_url($picture)
+    : DerivativeImage::url('thumb', $picture);
+$title = function_exists('render_element_name')
+    ? render_element_name($picture)
+    : (string) ($picture['name'] ?? $picture['file'] ?? '');
 
 $template->assign(array(
-    'IMAGE_ID'   => $_GET['image_id'],
-    'PWG_TOKEN'  => get_pwg_token(),
-    'F_ACTION'   => $self_url,
-    'SYNC_OPTIONS' => vjs_sync_options_html($sync_options, false, true),
-    'angles'     => array(
+    'IMAGE_ID'       => $image_id,
+    'PWG_TOKEN'      => get_pwg_token(),
+    'F_ACTION'       => $self_url,
+    'SYNC_OPTIONS'   => vjs_sync_options_html($sync_options, false, true),
+    'angles'         => array(
         array('value' =>   0, 'name' => l10n('0°')),
         array('value' =>  90, 'name' => l10n('90° right')),
         array('value' => 270, 'name' => l10n('90° left')),
         array('value' => 180, 'name' => l10n('180°')),
     ),
-    'angle_selected' => pwg_image::get_rotation_angle_from_code($picture['rotation']),
-    'DELETE_URL' => $delete_url,
-    'TN_SRC'     => DerivativeImage::thumb_url($picture),
-    'TITLE'      => render_element_name($picture),
-    'EXIF'       => $exif,
-    'INFOS'      => $infos,
+    'angle_selected' => pwg_image::get_rotation_angle_from_code($picture['rotation'] ?? 0),
+    'TN_SRC'         => $tn_src,
+    'TITLE'          => $title,
+    'EXIF'           => $exif,
+    'INFOS'          => $infos,
 ));
 
 $template->assign_var_from_handle('ADMIN_CONTENT', 'plugin_admin_content');

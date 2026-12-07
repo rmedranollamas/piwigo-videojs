@@ -24,96 +24,137 @@
 *
 ************************************************/
 
-include_once("function_caller.php");
-
 // Check whether we are indeed included by Piwigo.
 if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 
-// Check 'gd_info' and 'SimpleXMLElement'
-if ($sync_options['posteroverlay'] and !function_exists('gd_info'))
-{
-        $warnings[] = l10n('SYNC_POSTEROVERLAY_ERROR');
-}
-if ($sync_options['metadata'] and isset($sync_options['mediainfo']) and !class_exists('SimpleXMLElement'))
-{
-        $warnings[] = l10n('SYNC_MEDIAINFO_ERROR');
-}
+require_once __DIR__ . '/VjsProcessRunner.php';
+require_once __DIR__ . '/function_caller.php';
 
 // Do the dependencies checks for MediaInfo & FFmpeg & FFprobe & ExifTool
 // (this file can be included several times in one request, e.g. by the upload hook)
 if (!function_exists('check')) {
-function check($binary)
-{
-	global $logger;
-//	$logger->debug('checking '.$binary.':');
-
-	// Determine appropriate argument (str_contains requires PHP8)
-	if (strpos($binary, 'exiftool') !== false) {
-		$cmd = $binary.' -ver';
-	}
-	else if ((strpos($binary, 'ffmpeg') !== false)  || (strpos($binary, 'ffprobe') !== false)) {
-		$cmd = $binary.' -version';
-	} 
-	else if (strpos($binary, 'mediainfo') !== false) {
-		$cmd = $binary.' --Version';
-	}
-	else { 
-		return false; 
-	}
-	
-	// Execute the test
-    $retval = 0;
-    if (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') {
-		$retval = execCMD($cmd.' >NUL 2>NUL'); 			// redirect any output
-    }
-    else {
-		$retval = execCMD($cmd.' 2>&1 >/dev/null');		// redirect any output
-    }
-    
-    // Command found?
-	if ($retval == 0) {
-        return true;
-    }
-    else {
-	    $logger->debug('ERROR: Calling '.$binary.' did fail.');
-	    return false;
-    }
-}
-}
-
-/* Concat custom binary directory from local config local/config/config.inc.php */
-$sync_binaries = array(
-	'mediainfo'	=> isset($conf['vjs_mediainfo_dir']) ? $conf['vjs_mediainfo_dir'].$sync_options['mediainfo'] : $sync_options['mediainfo'],
-	'ffprobe'	=> isset($conf['ffmpeg_dir']) ? $conf['ffmpeg_dir'].$sync_options['ffprobe'] : $sync_options['ffprobe'],
-	'exiftool'	=> isset($conf['vjs_exiftool_dir']) ? $conf['vjs_exiftool_dir'].$sync_options['exiftool'] : $sync_options['exiftool'],
-	'ffmpeg'	=> isset($conf['ffmpeg_dir']) ? $conf['ffmpeg_dir'].$sync_options['ffmpeg'] : $sync_options['ffmpeg'],
-);
-
-// For each external tools try
-foreach ($sync_binaries as $binary => $path)
-{
-	if (check($path))
+	/**
+	 * Safely validates and probes an allowlisted external binary without shell execution.
+	 *
+	 * @param mixed $binary
+	 */
+	function check($binary): bool
 	{
-		$sync_options[$binary] = $path;
-	}
-	else /* Case where $binary cannot be called (str_contains requires PHP8) */
-	{
-		$sync_options[$binary] = false;
-		if (strpos($binary, 'ffmpeg') !== false)
-		{
-			$warnings[] = l10n('SYNC_POSTER_ERROR');
-			$sync_options['poster'] = false;
-			$sync_options['thumb'] = false;
+		global $logger;
+
+		if (!is_string($binary) || trim($binary) === '') {
+			return false;
 		}
+
+		$trimmed = trim($binary);
+		$base = basename($trimmed);
+		$baseLower = strtolower($base);
+		$toolMap = [
+			'exiftool'      => ['exiftool', ['-ver']],
+			'exiftool.exe'  => ['exiftool', ['-ver']],
+			'ffmpeg'        => ['ffmpeg', ['-version']],
+			'ffmpeg.exe'    => ['ffmpeg', ['-version']],
+			'ffprobe'       => ['ffprobe', ['-version']],
+			'ffprobe.exe'   => ['ffprobe', ['-version']],
+			'mediainfo'     => ['mediainfo', ['--Version']],
+			'mediainfo.exe' => ['mediainfo', ['--Version']],
+		];
+
+		if (!isset($toolMap[$baseLower])) {
+			return false;
+		}
+
+		[$tool, $versionArgs] = $toolMap[$baseLower];
+		$dir = (str_contains($trimmed, '/') || str_contains($trimmed, '\\')) ? dirname($trimmed) : null;
+		$resolved = VjsProcessRunner::resolveBinary($tool, $dir, $base);
+		if ($resolved === null) {
+			if (isset($logger) && is_object($logger) && method_exists($logger, 'debug')) {
+				$logger->debug('ERROR: Calling ' . $tool . ' did fail (binary not resolved).');
+			}
+			return false;
+		}
+
+		$result = VjsProcessRunner::run($tool, $resolved, $versionArgs, 10);
+		if ($result->succeeded()) {
+			return true;
+		}
+
+		if (isset($logger) && is_object($logger) && method_exists($logger, 'debug')) {
+			$logger->debug('ERROR: Calling ' . $tool . ' did fail.');
+		}
+		return false;
 	}
 }
 
-if (!$sync_options['mediainfo'] and !$sync_options['exiftool'] and !$sync_options['ffprobe'])
-{
-       $warnings[] = l10n('SYNC_METADATA_ERROR');
-       $sync_options['metadata'] = false;
+if (!function_exists('vjs_discover_sync_dependencies')) {
+	/**
+	 * Discovers allowlisted external binaries via VjsProcessRunner::discoverTools($conf)
+	 * and updates runtime $sync_options and $warnings without shell calls.
+	 *
+	 * @param array<string, mixed> $conf
+	 * @param array<string, mixed> $sync_options
+	 * @param list<string>         $warnings
+	 * @return array<string, ?string>
+	 */
+	function vjs_discover_sync_dependencies(array $conf, array &$sync_options, array &$warnings): array
+	{
+		// Check GD extension for poster film-frame overlay
+		if (!empty($sync_options['posteroverlay']) && !function_exists('gd_info')) {
+			$warnings[] = l10n('SYNC_POSTEROVERLAY_ERROR');
+		}
+
+		$discovery = VjsProcessRunner::discoverTools($conf);
+		$binaries = isset($discovery['binaries']) && is_array($discovery['binaries'])
+			? $discovery['binaries']
+			: ['mediainfo' => null, 'ffprobe' => null, 'exiftool' => null, 'ffmpeg' => null];
+
+		if (isset($discovery['warnings']) && is_array($discovery['warnings'])) {
+			foreach ($discovery['warnings'] as $warning) {
+				if (is_string($warning) && $warning !== '') {
+					$warnings[] = $warning;
+				}
+			}
+		}
+
+		// Defense-in-depth: disable mediainfo cleanly whenever SimpleXMLElement is unavailable
+		if (!class_exists('SimpleXMLElement')) {
+			if (!empty($binaries['mediainfo'])) {
+				$binaries['mediainfo'] = null;
+			}
+			$miWarning = l10n('SYNC_MEDIAINFO_ERROR');
+			if (!empty($sync_options['metadata']) && !in_array($miWarning, $warnings, true)) {
+				$warnings[] = $miWarning;
+			}
+		}
+
+		foreach (['mediainfo', 'ffprobe', 'exiftool', 'ffmpeg'] as $tool) {
+			$resolved = $binaries[$tool] ?? null;
+			if (is_string($resolved) && $resolved !== '') {
+				$sync_options[$tool] = $resolved;
+			} else {
+				$sync_options[$tool] = false;
+				if ($tool === 'ffmpeg') {
+					$warnings[] = l10n('SYNC_POSTER_ERROR');
+					$sync_options['poster'] = false;
+					$sync_options['thumb'] = false;
+				}
+			}
+		}
+
+		if (empty($sync_options['mediainfo']) && empty($sync_options['exiftool']) && empty($sync_options['ffprobe'])) {
+			$warnings[] = l10n('SYNC_METADATA_ERROR');
+			$sync_options['metadata'] = false;
+		}
+
+		return $binaries;
+	}
 }
 
-//print_r($sync_binaries);
-//print_r($sync_options);
-?>
+// Backward-compatible procedural execution when included with $sync_options in scope
+if (isset($sync_options) && is_array($sync_options)) {
+	if (!isset($warnings) || !is_array($warnings)) {
+		$warnings = [];
+	}
+	$vjsConfForDeps = (isset($conf) && is_array($conf)) ? $conf : [];
+	vjs_discover_sync_dependencies($vjsConfForDeps, $sync_options, $warnings);
+}

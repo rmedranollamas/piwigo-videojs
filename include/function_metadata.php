@@ -2,8 +2,7 @@
 /***********************************************
 * File      :   function_metadata.php
 * Project   :   piwigo-videojs
-* Descr     :   Executes external programs with system() or exec()
-*               according to availability
+* Descr     :   Helper functions for parsing and formatting video metadata
 *
 * Created   :   23.03.2025
 *
@@ -25,9 +24,16 @@
 *
 ************************************************/
 
+// Check whether we are indeed included by Piwigo.
+if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
+
 /* Returns the first non-empty value found in $source (array or SimpleXMLElement)
  * for the given key names, as a trimmed string. Array values are joined with ', '. */
 function vjs_first_text($source, $names) {
+	if (!is_array($source) && !($source instanceof SimpleXMLElement))
+	{
+		return '';
+	}
 	foreach ($names as $name)
 	{
 		/* MediaInfo (SimpleXMLElement) stores its fields as child elements */
@@ -45,7 +51,12 @@ function vjs_first_text($source, $names) {
 		}
 		if (is_array($value))
 		{
-			$value = implode(', ', array_filter(array_map('strval', $value), 'strlen'));
+			$scalars = array_filter($value, 'is_scalar');
+			$value = implode(', ', array_filter(array_map('strval', $scalars), 'strlen'));
+		}
+		else if (!is_scalar($value) && !($value instanceof SimpleXMLElement))
+		{
+			continue;
 		}
 		$value = trim((string)$value);
 		if (strlen($value) > 0)
@@ -58,12 +69,28 @@ function vjs_first_text($source, $names) {
 
 /* Cleans up a keyword list (separated by , ; or newlines): returns it as 'a, b, c' without duplicates */
 function vjs_clean_keywords($keywords) {
+	$seen = array();
 	$list = array();
-	foreach (preg_split('/[,;\r\n]+/', (string)$keywords) as $keyword)
+	$parts = preg_split('/[,;\r\n]+/', (string)$keywords);
+	if (!is_array($parts))
+	{
+		return '';
+	}
+	$lowerFn = function_exists('mb_strtolower')
+		? static fn(string $s): string => mb_strtolower($s, 'UTF-8')
+		: 'strtolower';
+
+	foreach ($parts as $keyword)
 	{
 		$keyword = trim($keyword);
-		if (strlen($keyword) > 0 and !in_array(mb_strtolower($keyword), array_map('mb_strtolower', $list)))
+		if ($keyword === '')
 		{
+			continue;
+		}
+		$key = $lowerFn($keyword);
+		if (!isset($seen[$key]))
+		{
+			$seen[$key] = true;
 			$list[] = $keyword;
 		}
 	}
@@ -73,7 +100,7 @@ function vjs_clean_keywords($keywords) {
 /* Returns the altitude (e.g. '29.2 m') of an ISO 6709 location such as '+35.6445-139.7455+029.201/', or '' */
 function vjs_iso6709_altitude($gps) {
 	$value = preg_split('/(\+|\-|\/)/', (string)$gps, -1, PREG_SPLIT_DELIM_CAPTURE);
-	if (isset($value[5]) and isset($value[6]) and ($value[5] === '+' or $value[5] === '-') and is_numeric($value[6]))
+	if (is_array($value) and isset($value[5]) and isset($value[6]) and ($value[5] === '+' or $value[5] === '-') and is_numeric($value[6]))
 	{
 		return (float)($value[5].$value[6]).' m';
 	}
@@ -106,7 +133,7 @@ function vjs_track_summary($languages) {
 	foreach ($languages as $language)
 	{
 		$language = trim((string)$language);
-		if ($language !== '' and strtolower($language) !== 'und' and !in_array($language, $known))
+		if ($language !== '' and strtolower($language) !== 'und' and !in_array($language, $known, true))
 		{
 			$known[] = $language;
 		}
@@ -115,42 +142,47 @@ function vjs_track_summary($languages) {
 }
 
 // Returns the file size in KB, MB, GB or TB
-function formatBytes($bytes, $precision = 1) { 
-    $units = array('B', 'KB', 'MB', 'GB', 'TB'); 
-   
-    $bytes = max($bytes, 0);
-    $pow = floor(($bytes ? log($bytes) : 0) / log(1000));
-    $pow = min($pow, count($units) - 1);
-    $bytes /= pow(1000, $pow);
-   
-    return round($bytes, $precision).' '.$units[$pow];
+function formatBytes($bytes, $precision = 1) {
+	$units = array('B', 'KB', 'MB', 'GB', 'TB');
+
+	$bytes = max((float)$bytes, 0.0);
+	$pow = $bytes >= 1.0 ? (int)floor(log($bytes, 1000.0)) : 0;
+	$pow = max(0, min($pow, count($units) - 1));
+	$bytes /= pow(1000, $pow);
+
+	return round($bytes, $precision).' '.$units[$pow];
 }
 
 // Returns the data rate in Kbit/s, Mbit/s
-function formatBitRate($bps, $precision = 1) { 
-    $units = array('bit/s', 'Kbit/s', 'Mbit/s', 'Gbit/s'); 
-   
-    $bps = max($bps, 0); 
-    $pow = floor(($bps ? log($bps) : 0) / log(1000));
-    $pow = min($pow, count($units) - 1); 
-    $bps /= pow(1000, $pow);
-   
-    return round($bps, $precision).' '.$units[$pow];
+function formatBitRate($bps, $precision = 1) {
+	$units = array('bit/s', 'Kbit/s', 'Mbit/s', 'Gbit/s');
+
+	$bps = max((float)$bps, 0.0);
+	$pow = $bps >= 1.0 ? (int)floor(log($bps, 1000.0)) : 0;
+	$pow = max(0, min($pow, count($units) - 1));
+	$bps /= pow(1000, $pow);
+
+	return round($bps, $precision).' '.$units[$pow];
 }
 
 // Returns the video duration as "hh:mm:ss.sss"
 function formatDuration($secs) {
-	$hours = floor($secs / 3600);
-	$secsMinutes = $secs - $hours * 3600;
-	$minutes = floor($secsMinutes / 60);
-	$seconds = round($secsMinutes - $minutes * 60, 3);
-	
-	return sprintf("%02d:%02d:%02.3f", $hours, $minutes, $seconds);
+	$totalMs = max(0, (int)round(((float)$secs) * 1000.0));
+	$ms = $totalMs % 1000;
+	$totalSec = intdiv($totalMs, 1000);
+	$s = $totalSec % 60;
+	$m = intdiv($totalSec, 60) % 60;
+	$h = intdiv($totalSec, 3600);
+
+	return sprintf('%02d:%02d:%02d.%03d', $h, $m, $s, $ms);
 }
 
 // Logs arrays, sub-arrays… of metadata
 function logMetadata($prefix, $general) {
 	global $logger;
+	if (!is_iterable($general) || !isset($logger) || !is_object($logger) || !method_exists($logger, 'debug')) {
+		return;
+	}
 	foreach ($general as $key => $value) {
 		if (is_array($value)) {
 			logMetadata($prefix.' ['.$key.']', $value);

@@ -27,292 +27,310 @@
 // Check whether we are indeed included by Piwigo.
 if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 
-try {
-	putenv('LANG=en_US.UTF-8');
-	$json = shell_exec($sync_options['ffprobe'] ." -hide_banner -loglevel fatal -show_error -show_format -show_streams -show_programs -show_chapters -show_private_data -print_format json \"". $filename."\"");
-	if (!isset($json) or empty($json))
-		die("ffprobe error reading file. Is ffprobe install? Is ffprobe in path?<br/>Is the video accessible & readable, Try to run the command manually.<br/>". $sync_options['ffprobe'] ." -hide_banner -loglevel fatal -show_error -show_format -show_streams -print_format json '". $filename ."'");
-	$output = json_decode($json, true);
-} catch (Exception $e) {
-	die("ffprobe error reading file. Is ffprobe install? Is ffprobe in path?<br/>Is the video accessible & readable, Try to run the command manually.<br/>". $sync_options['ffprobe'] ." -hide_banner -loglevel fatal -show_error -show_format -show_streams -print_format json '". $filename ."'");
-}
+require_once __DIR__ . '/VjsProcessRunner.php';
+require_once __DIR__ . '/function_metadata.php';
 
-// Could we extract the metadata?
-if ( !isset($output) and !is_array($output))
-{
-	$exif['error'] = "ffprobe error reading file: <br/>'". $filename."'";
-}
-
-// Any error reported by ffprobe? 
-if ( isset($output['error']) and isset($output['error']['string']))
-{
-	$exif['error'] = "ffprobe error reading output json: <br/>'". $output['error']['string']."'";
-}
-
-// Was the format and streams returned?
-if ( !isset($output['format']) and !isset($output['streams']))
-{
-	if (!is_array($output)) { $exif['error'] = "ffprobe error reading output json: <br/>'". $output."'"; }
-}
-
-// var_dump($output);
-if (isset($output['format']))
-{
-	$general = $output['format'];
-}
-
-/* Find which stream is audio and video if any */
-if (isset($output['streams']) and is_array($output['streams']) and !empty($output['streams']) and (count($output['streams']) > 0))
-{
-	foreach ($output['streams'] as $stream)
+if (!function_exists('vjs_probe_ffprobe')) {
+	/**
+	 * Extracts video metadata via VjsProcessRunner::probeWithFfprobe() without shell calls,
+	 * process-global environment mutation, or fatal exits.
+	 *
+	 * @return array{exif: array<string, mixed>, warnings: list<string>, errors: list<string>}
+	 */
+	function vjs_probe_ffprobe(string $ffprobeBin, string $filename): array
 	{
-		if ($stream['codec_type'] == 'video')
-		{
-			$video = $stream;
+		$exif = [];
+		$warnings = [];
+		$errors = [];
+
+		$res = VjsProcessRunner::probeWithFfprobe($ffprobeBin, $filename);
+		if (!$res->succeeded() || trim($res->stdout) === '') {
+			$detail = $res->error !== null && $res->error !== '' ? ' (' . $res->error . ')' : '';
+			$errors[] = 'ffprobe error reading file: ' . basename($filename) . $detail;
+			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
 		}
-		if ($stream['codec_type'] == 'audio')
-		{
-			$audio = $stream;
+
+		$output = json_decode($res->stdout, true);
+		if (!is_array($output)) {
+			$errors[] = 'ffprobe error decoding JSON for file: ' . basename($filename);
+			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
 		}
+
+		// Any error reported by ffprobe?
+		if (isset($output['error']['string']) && is_scalar($output['error']['string'])) {
+			$errors[] = 'ffprobe error reading output json: ' . (string) $output['error']['string'];
+			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
+		}
+
+		// Was format or streams returned?
+		if (!isset($output['format']) && !isset($output['streams'])) {
+			$errors[] = 'ffprobe returned neither format nor streams for file: ' . basename($filename);
+			return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
+		}
+
+		$general = (isset($output['format']) && is_array($output['format'])) ? $output['format'] : [];
+		$video = [];
+		$audio = [];
+
+		/* Find primary video (skipping attached_pic cover art) and audio streams */
+		if (isset($output['streams']) && is_array($output['streams'])) {
+			foreach ($output['streams'] as $stream) {
+				if (!is_array($stream)) {
+					continue;
+				}
+				$codecType = (string) ($stream['codec_type'] ?? '');
+				$isAttachedPic = !empty($stream['disposition']['attached_pic']);
+				if ($codecType === 'video' && !$isAttachedPic && $video === []) {
+					$video = $stream;
+				} elseif ($codecType === 'audio' && $audio === []) {
+					$audio = $stream;
+				}
+			}
+		}
+
+		/* For the Piwigo SQL table */
+		if (isset($general['size']) && is_numeric($general['size'])) {
+			// The size must be stored in kB
+			$exif['filesize'] = (float) $general['size'] / 1024;
+		}
+		if (isset($video['width']) && is_numeric($video['width'])) {
+			$exif['width'] = (string) (int) $video['width'];
+		}
+		if (isset($video['height']) && is_numeric($video['height'])) {
+			$exif['height'] = (string) (int) $video['height'];
+		}
+
+		$rotationAngle = null;
+		if (isset($video['tags']['rotate']) && is_numeric($video['tags']['rotate']) && (int) $video['tags']['rotate'] !== 0) {
+			$rotationAngle = (((int) $video['tags']['rotate'] % 360) + 360) % 360;
+		} elseif (isset($video['side_data_list']) && is_array($video['side_data_list'])) {
+			foreach ($video['side_data_list'] as $sideData) {
+				if (is_array($sideData) && isset($sideData['rotation']) && is_numeric($sideData['rotation']) && (int) round((float) $sideData['rotation']) !== 0) {
+					$rotationAngle = (((int) round((float) $sideData['rotation']) % 360) + 360) % 360;
+					break;
+				}
+			}
+		}
+		if ($rotationAngle !== null && $rotationAngle !== 0) {
+			if (!class_exists('pwg_image') && is_file(PHPWG_ROOT_PATH . 'admin/include/image.class.php')) {
+				include_once PHPWG_ROOT_PATH . 'admin/include/image.class.php';
+			}
+			if (class_exists('pwg_image')) {
+				$exif['rotation'] = pwg_image::get_rotation_code_from_angle($rotationAngle);
+			}
+		}
+
+		if (isset($general['tags']['creation_time']) && is_scalar($general['tags']['creation_time'])) {
+			$ts = strtotime((string) $general['tags']['creation_time']);
+			if ($ts !== false) {
+				$exif['date_creation'] = date('Y-m-d H:i:s', $ts);
+			}
+		}
+		if (isset($general['tags']['location']) && is_scalar($general['tags']['location'])) {
+			$gps = (string) $general['tags']['location'];
+			$value = preg_split('/(\+|\-|\/)/', $gps, -1, PREG_SPLIT_DELIM_CAPTURE);
+			if (is_array($value) && isset($value[1], $value[2], $value[3], $value[4]) && is_numeric($value[2]) && is_numeric(rtrim($value[4], '/'))) {
+				$exif['latitude'] = $value[1] . $value[2];
+				$exif['longitude'] = $value[3] . rtrim($value[4], '/');
+			}
+			if (($altitude = vjs_iso6709_altitude($gps)) !== '') {
+				$exif['GPSAltitude'] = $altitude;
+			}
+		}
+
+		/* Author: 'author', then 'artist', then 'com.apple.quicktime.author' */
+		foreach (['author', 'artist', 'com.apple.quicktime.author'] as $authorTag) {
+			if (isset($general['tags'][$authorTag]) && is_scalar($general['tags'][$authorTag]) && trim((string) $general['tags'][$authorTag]) !== '') {
+				$exif['author'] = trim((string) $general['tags'][$authorTag]);
+				break;
+			}
+		}
+
+		/* Name, comment and tags, for the Piwigo SQL tables (used only to fill empty fields and add tags) */
+		$tags_lc = (isset($general['tags']) && is_array($general['tags'])) ? array_change_key_case($general['tags'], CASE_LOWER) : [];
+		if (($value = vjs_first_text($tags_lc, ['title'])) !== '') {
+			$exif['name'] = $value;
+		}
+		if (($value = vjs_first_text($tags_lc, ['description', 'comment', 'synopsis'])) !== '') {
+			$exif['comment'] = $value;
+		}
+		if (($value = vjs_clean_keywords(vjs_first_text($tags_lc, ['keywords', 'category']))) !== '') {
+			$exif['tags'] = $value;
+		}
+
+		/* For the VideoJS SQL table */
+		if (isset($general['size']) && is_numeric($general['size'])) {
+			// In a readable format
+			$exif['FileSize'] = formatBytes((float) $general['size']);
+		}
+		if (isset($general['duration']) && is_numeric($general['duration']) && (float) $general['duration'] > 0.0) {
+			$exif['Duration'] = formatDuration((float) $general['duration']);
+			$exif['DurationSeconds'] = round((float) $general['duration'], 3);
+		}
+		if (isset($general['bit_rate']) && is_numeric($general['bit_rate'])) {
+			$exif['AvgBitrate'] = formatBitRate((float) $general['bit_rate']);
+		}
+
+		/* Video */
+		if (isset($video['bit_rate']) && is_scalar($video['bit_rate'])) {
+			$exif['VideoBitrate'] = (string) $video['bit_rate'];
+		}
+		if (isset($video['avg_frame_rate']) && is_string($video['avg_frame_rate'])) {
+			$parts = explode('/', $video['avg_frame_rate'], 2);
+			if (count($parts) === 2 && is_numeric($parts[0]) && is_numeric($parts[1]) && (float) $parts[1] > 0.0) {
+				$rate = (float) $parts[0] / (float) $parts[1];
+				if ($rate > 0.0 && $rate <= 1000.0) {
+					$exif['VideoFrameRate'] = round($rate, 2) . ' fps';
+				}
+			}
+		}
+		if (
+			!isset($exif['VideoFrameRate'])
+			&& isset($general['duration'], $video['nb_frames'])
+			&& is_numeric($general['duration']) && (float) $general['duration'] > 0.0
+			&& is_numeric($video['nb_frames']) && (int) $video['nb_frames'] > 0
+		) {
+			$rate = ((int) $video['nb_frames']) / (float) $general['duration'];
+			$exif['VideoFrameRate'] = round($rate, 2) . ' fps';
+		}
+		if (isset($video['codec_tag_string']) && is_scalar($video['codec_tag_string'])) {
+			$exif['VideoCodecID'] = (string) $video['codec_tag_string'];
+		}
+		if (isset($video['codec_long_name']) && is_scalar($video['codec_long_name'])) {
+			$exif['VideoCodecInfo'] = (string) $video['codec_long_name'];
+		}
+
+		/* Audio */
+		if (isset($audio['codec_tag_string']) && is_scalar($audio['codec_tag_string'])) {
+			$exif['AudioCodecID'] = (string) $audio['codec_tag_string'];
+		}
+		if (isset($audio['codec_long_name']) && is_scalar($audio['codec_long_name'])) {
+			$exif['AudioCodecInfo'] = (string) $audio['codec_long_name'];
+		}
+		if (isset($audio['channels']) && is_scalar($audio['channels'])) {
+			$exif['AudioChannels'] = (string) $audio['channels'];
+		}
+		if (isset($audio['sample_rate']) && is_numeric($audio['sample_rate'])) {
+			$exif['AudioSampleRate'] = ((float) $audio['sample_rate'] / 1000) . ' kHz';
+		}
+
+		/* Title, Author, etc. */
+		foreach (['title' => 'Title', 'genre' => 'Genre', 'artist' => 'Artist', 'description' => 'Description'] as $srcKey => $dstKey) {
+			if (isset($general['tags'][$srcKey]) && is_scalar($general['tags'][$srcKey])) {
+				$exif[$dstKey] = (string) $general['tags'][$srcKey];
+			}
+		}
+		if (($value = vjs_first_text($tags_lc, ['copyright'])) !== '') {
+			$exif['Copyright'] = $value;
+		}
+
+		/* Video details */
+		if (isset($video['display_aspect_ratio']) && is_scalar($video['display_aspect_ratio']) && (string) $video['display_aspect_ratio'] !== '0:1') {
+			$exif['AspectRatio'] = (string) $video['display_aspect_ratio'];
+		}
+		if (isset($video['profile']) && is_scalar($video['profile']) && (string) $video['profile'] !== '') {
+			$exif['VideoProfile'] = (string) $video['profile'];
+			// The level is coded as 41 for H.264 level 4.1, 120 for HEVC level 4.0; -99 is unknown
+			if (isset($video['level']) && is_numeric($video['level']) && (int) $video['level'] > 0) {
+				$codecName = isset($video['codec_name']) && is_string($video['codec_name']) ? $video['codec_name'] : '';
+				$divisor = ($codecName === 'hevc') ? 30 : (($codecName === 'h264') ? 10 : 1);
+				$exif['VideoProfile'] .= ' @ L' . round((int) $video['level'] / $divisor, 1);
+			}
+		}
+		if (isset($video['pix_fmt']) && is_string($video['pix_fmt'])) {
+			$exif['PixelFormat'] = $video['pix_fmt'];
+			if (preg_match('/^(?:yuvj?|yuva)(4(?:20|22|44))/', $video['pix_fmt'], $matches)) {
+				$exif['ChromaSubsampling'] = implode(':', str_split($matches[1]));
+			}
+		}
+		if (isset($video['bits_per_raw_sample']) && is_numeric($video['bits_per_raw_sample']) && (int) $video['bits_per_raw_sample'] > 0) {
+			$exif['VideoBitDepth'] = (string) (int) $video['bits_per_raw_sample'];
+		}
+		if (isset($video['field_order']) && is_string($video['field_order']) && $video['field_order'] !== 'unknown') {
+			$exif['ScanType'] = ($video['field_order'] === 'progressive') ? 'Progressive' : 'Interlaced';
+		}
+		if (isset($video['color_primaries']) && is_scalar($video['color_primaries'])) {
+			$exif['ColorPrimaries'] = (string) $video['color_primaries'];
+		}
+		if (isset($video['color_transfer']) && is_scalar($video['color_transfer'])) {
+			$exif['TransferCharacteristics'] = (string) $video['color_transfer'];
+		}
+		if (isset($video['color_space']) && is_scalar($video['color_space'])) {
+			$exif['MatrixCoefficients'] = (string) $video['color_space'];
+		}
+
+		$dolbyVision = false;
+		if (isset($video['side_data_list']) && is_array($video['side_data_list'])) {
+			foreach ($video['side_data_list'] as $sideData) {
+				if (is_array($sideData) && isset($sideData['side_data_type']) && is_string($sideData['side_data_type']) && stripos($sideData['side_data_type'], 'DOVI') !== false) {
+					$dolbyVision = true;
+				}
+			}
+		}
+		if (($value = vjs_hdr_label(isset($video['color_transfer']) && is_scalar($video['color_transfer']) ? (string) $video['color_transfer'] : '', $dolbyVision)) !== '') {
+			$exif['HDR'] = $value;
+		}
+
+		/* Audio, subtitle tracks and chapters */
+		$audioLanguages = [];
+		$subtitleLanguages = [];
+		if (isset($output['streams']) && is_array($output['streams'])) {
+			foreach ($output['streams'] as $stream) {
+				if (!is_array($stream)) {
+					continue;
+				}
+				$codecType = (string) ($stream['codec_type'] ?? '');
+				$language = (isset($stream['tags']['language']) && is_scalar($stream['tags']['language'])) ? (string) $stream['tags']['language'] : '';
+				if ($codecType === 'audio') {
+					$audioLanguages[] = $language;
+				}
+				if ($codecType === 'subtitle') {
+					$subtitleLanguages[] = $language;
+				}
+			}
+		}
+		if (count($audioLanguages) > 0) {
+			$exif['AudioTracks'] = vjs_track_summary($audioLanguages);
+		}
+		if (count($subtitleLanguages) > 0) {
+			$exif['SubtitleTracks'] = vjs_track_summary($subtitleLanguages);
+		}
+		if (isset($output['chapters']) && is_array($output['chapters']) && count($output['chapters']) > 0) {
+			$exif['Chapters'] = (string) count($output['chapters']);
+		}
+
+		/* Camera, Software */
+		if (isset($general['tags']['com.apple.quicktime.make']) && is_scalar($general['tags']['com.apple.quicktime.make'])) {
+			$exif['Make'] = (string) $general['tags']['com.apple.quicktime.make'];
+		}
+		if (isset($general['tags']['com.apple.quicktime.model']) && is_scalar($general['tags']['com.apple.quicktime.model'])) {
+			$exif['Model'] = (string) $general['tags']['com.apple.quicktime.model'];
+		}
+		if (isset($general['tags']['com.apple.quicktime.software']) && is_scalar($general['tags']['com.apple.quicktime.software'])) {
+			$exif['Software'] = (string) $general['tags']['com.apple.quicktime.software'];
+		}
+
+		return ['exif' => $exif, 'warnings' => $warnings, 'errors' => $errors];
 	}
 }
 
-include_once("function_metadata.php");
-
-/* For debugging */
-/*
-global $logger;
-$logger->debug('ffprobe: ===================================>>');
-$logger->debug('ffprobe: ===> $general...');
-logMetadata('ffprobe', $general);
-$logger->debug('ffprobe: ===> $video...');
-logMetadata('ffprobe', $video);
-$logger->debug('ffprobe: ===> $audio...');
-logMetadata('ffprobe', $audio);
-$logger->debug('ffprobe: <<===================================');
-// */
-
-/* For the Piwigo SQL table */
-if (isset($general['size']))
-{
-	// The size must be stored in kB
-	$exif['filesize'] = (float)$general['size'] / 1024;
-}
-if (isset($video['width']))
-{
-	$exif['width'] = (string)$video['width'];
-}
-if (isset($video['height']))
-{
-	$exif['height'] = (string)$video['height'];
-}
-if (isset($video['tags']['rotate']) and (int)$video['tags']['rotate'] != 0)
-{
-	include_once(PHPWG_ROOT_PATH.'admin/include/image.class.php');
-	// Account for negative numbers
-	$angle = ((int)$video['tags']['rotate'] + 360) % 360;
-	$rotation_code = pwg_image::get_rotation_code_from_angle($angle);
-	$exif['rotation'] = $rotation_code;
-} elseif (isset($video['side_data_list'][0]['rotation']) and (int)$video['side_data_list'][0]['rotation'] != 0) {
-	include_once(PHPWG_ROOT_PATH.'admin/include/image.class.php');
-	// Account for negative numbers
-	$angle = ((int)$video['side_data_list'][0]['rotation'] + 360) % 360;
-	$rotation_code = pwg_image::get_rotation_code_from_angle($angle);
-	$exif['rotation'] = $rotation_code;
-}
-if (isset($general['tags']['creation_time']))
-{
-//	$logger->debug('ffprobe: date creation is '.$general['tags']['creation_time']);
-	$exif['date_creation'] = date('Y-m-d H:i:s', strtotime((string)$general['tags']['creation_time']));
-}
-if (isset($general['tags']['location']))
-{
-	$gps = (string)$general['tags']['location'];
-	$value = preg_split('/(\+|\-|\/)/', $gps, -1, PREG_SPLIT_DELIM_CAPTURE);
-	$exif['latitude'] = $value[1].$value[2];
-	$exif['longitude'] = $value[3].rtrim($value[4],'/');
-	if (($altitude = vjs_iso6709_altitude($gps)) !== '') { $exif['GPSAltitude'] = $altitude; }
-}
-
-/* Author: 'author', then 'artist', then 'com.apple.quicktime.author' */
-foreach (array('author', 'artist', 'com.apple.quicktime.author') as $authorTag)
-{
-	if (isset($general['tags'][$authorTag]) and strlen(trim((string)$general['tags'][$authorTag])) > 0)
-	{
-		$exif['author'] = trim((string)$general['tags'][$authorTag]);
-		break;
+// Backward-compatible procedural include mode
+if (
+	isset($sync_options) && is_array($sync_options)
+	&& !empty($sync_options['ffprobe']) && is_string($sync_options['ffprobe'])
+	&& isset($filename) && is_string($filename)
+) {
+	if (!isset($exif) || !is_array($exif)) {
+		$exif = [];
 	}
-}
-
-/* Name, comment and tags, for the Piwigo SQL tables (used only to fill empty fields and add tags) */
-$tags_lc = isset($general['tags']) ? array_change_key_case($general['tags'], CASE_LOWER) : array();
-if (($value = vjs_first_text($tags_lc, array('title'))) !== '') { $exif['name'] = $value; }
-if (($value = vjs_first_text($tags_lc, array('description', 'comment', 'synopsis'))) !== '') { $exif['comment'] = $value; }
-if (($value = vjs_clean_keywords(vjs_first_text($tags_lc, array('keywords', 'category')))) !== '') { $exif['tags'] = $value; }
-
-/* For the VideoJS SQL table */
-if (isset($general['size']))
-{
-    // In a readable format
-	$exif['FileSize'] = formatBytes((float)$general['size']);
-}
-if (isset($general['duration']))
-{
-	// Duration as "hh:mm:ss.xxx"
-	$exif['Duration'] = formatDuration((float)$general['duration']);
-	// Number of seconds
-	$exif['DurationSeconds'] = round((float)$general['duration'], 3);
-}
-if (isset($general['bit_rate']))
-{
-	$exif['AvgBitrate'] = formatBitRate((float)$general['bit_rate']);
-}
-
-/* Video */
-if (isset($video['bit_rate']))
-{
-    $exif['VideoBitrate'] = (string)$video['bit_rate'];
-}
-if (isset($video['avg_frame_rate']))
-{
-	$parts = explode("/", $video['avg_frame_rate']);
-	if (is_array($parts) && count($parts) >= 2 && $parts[1] != 0) {
-		$rate = (float)$parts[0] / (float)$parts[1];
-		$exif['VideoFrameRate'] = round($rate,2).' fps';
+	if (!isset($warnings) || !is_array($warnings)) {
+		$warnings = [];
 	}
-}
-if (!isset($exif['VideoFrameRate']) && isset($general['duration']) && isset($video['nb_frames'])) {
-	// Case where the frame rate could not be deduced from 'avg_frame_rate'
-	if ($video['nb_frames'] > 0) {
-		$rate = $video['nb_frames'] / (float)$general['duration'];
-		$exif['VideoFrameRate'] = round($rate,2).' fps';
+	if (!isset($errors) || !is_array($errors)) {
+		$errors = [];
 	}
+	$vjsFfprobeRes = vjs_probe_ffprobe($sync_options['ffprobe'], $filename);
+	$exif = array_merge($exif, $vjsFfprobeRes['exif']);
+	$warnings = array_merge($warnings, $vjsFfprobeRes['warnings']);
+	$errors = array_merge($errors, $vjsFfprobeRes['errors']);
 }
-if (isset($video['codec_tag_string']))
-{
-	$exif['VideoCodecID'] = $video['codec_tag_string'];
-}
-if (isset($video['codec_long_name']))
-{
-    $exif['VideoCodecInfo'] = (string)$video['codec_long_name'];
-}
-
-/* Audio */
-if (isset($audio['codec_tag_string']))
-{
-	$exif['AudioCodecID'] = $audio['codec_tag_string'];
-}
-if (isset($audio['codec_long_name']))
-{
-	$exif['AudioCodecInfo'] = $audio['codec_long_name'];
-}
-if (isset($audio['channels']))
-{
-	$exif['AudioChannels'] = (string)$audio['channels'];
-}
-if (isset($audio['sample_rate']))
-{
-	$exif['AudioSampleRate'] = ((float)$audio['sample_rate']/1000).' kHz';
-}
-
-/* Title, Author, etc. */
-if (isset($general['tags']['title']))
-{
-    $exif['Title'] = $general['tags']['title'];
-}
-if (isset($general['tags']['genre']))
-{
-    $exif['Genre'] = $general['tags']['genre'];
-}
-if (isset($general['tags']['artist']))
-{
-    $exif['Artist'] = $general['tags']['artist'];
-}
-if (isset($general['tags']['description']))
-{
-    $exif['Description'] = $general['tags']['description'];
-}
-
-if (($value = vjs_first_text($tags_lc, array('copyright'))) !== '') { $exif['Copyright'] = $value; }
-
-/* Video details */
-if (isset($video['display_aspect_ratio']) and $video['display_aspect_ratio'] !== '0:1')
-{
-	$exif['AspectRatio'] = (string)$video['display_aspect_ratio'];
-}
-if (isset($video['profile']) and strlen((string)$video['profile']) > 0)
-{
-	$exif['VideoProfile'] = (string)$video['profile'];
-	// The level is coded as 41 for H.264 level 4.1, 120 for HEVC level 4.0; -99 is unknown
-	if (isset($video['level']) and is_numeric($video['level']) and (int)$video['level'] > 0)
-	{
-		$divisor = ($video['codec_name'] == 'hevc') ? 30 : (($video['codec_name'] == 'h264') ? 10 : 1);
-		$exif['VideoProfile'] .= ' @ L'.round((int)$video['level'] / $divisor, 1);
-	}
-}
-if (isset($video['pix_fmt']))
-{
-	$exif['PixelFormat'] = (string)$video['pix_fmt'];
-	if (preg_match('/^(?:yuvj?|yuva)(4(?:20|22|44))/', $video['pix_fmt'], $matches))
-	{
-		$exif['ChromaSubsampling'] = implode(':', str_split($matches[1]));
-	}
-}
-if (isset($video['bits_per_raw_sample']) and (int)$video['bits_per_raw_sample'] > 0)
-{
-	$exif['VideoBitDepth'] = (string)$video['bits_per_raw_sample'];
-}
-if (isset($video['field_order']) and $video['field_order'] !== 'unknown')
-{
-	$exif['ScanType'] = ($video['field_order'] == 'progressive') ? 'Progressive' : 'Interlaced';
-}
-if (isset($video['color_primaries'])) { $exif['ColorPrimaries'] = (string)$video['color_primaries']; }
-if (isset($video['color_transfer'])) { $exif['TransferCharacteristics'] = (string)$video['color_transfer']; }
-if (isset($video['color_space'])) { $exif['MatrixCoefficients'] = (string)$video['color_space']; }
-$dolbyVision = false;
-if (isset($video['side_data_list']) and is_array($video['side_data_list']))
-{
-	foreach ($video['side_data_list'] as $sideData)
-	{
-		if (isset($sideData['side_data_type']) and stripos($sideData['side_data_type'], 'DOVI') !== false) { $dolbyVision = true; }
-	}
-}
-if (($value = vjs_hdr_label(isset($video['color_transfer']) ? $video['color_transfer'] : '', $dolbyVision)) !== '')
-{
-	$exif['HDR'] = $value;
-}
-
-/* Audio, subtitle tracks and chapters */
-$audioLanguages = array();
-$subtitleLanguages = array();
-if (isset($output['streams']) and is_array($output['streams']))
-{
-	foreach ($output['streams'] as $stream)
-	{
-		$language = isset($stream['tags']['language']) ? $stream['tags']['language'] : '';
-		if ($stream['codec_type'] == 'audio') { $audioLanguages[] = $language; }
-		if ($stream['codec_type'] == 'subtitle') { $subtitleLanguages[] = $language; }
-	}
-}
-if (count($audioLanguages) > 0) { $exif['AudioTracks'] = vjs_track_summary($audioLanguages); }
-if (count($subtitleLanguages) > 0) { $exif['SubtitleTracks'] = vjs_track_summary($subtitleLanguages); }
-if (isset($output['chapters']) and is_array($output['chapters']) and count($output['chapters']) > 0)
-{
-	$exif['Chapters'] = (string)count($output['chapters']);
-}
-
-/* Camera, Software */
-if (isset($general['tags']['com.apple.quicktime.make']))
-{
-    $exif['Make'] = $general['tags']['com.apple.quicktime.make'];
-}
-if (isset($general['tags']['com.apple.quicktime.model']))
-{
-    $exif['Model'] = $general['tags']['com.apple.quicktime.model'];
-}
-if (isset($general['tags']['com.apple.quicktime.software']))
-{
-    $exif['Software'] = $general['tags']['com.apple.quicktime.software'];
-}
-
-?>

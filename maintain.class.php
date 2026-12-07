@@ -1,6 +1,8 @@
 <?php
 defined('PHPWG_ROOT_PATH') or die('Hacking attempt!');
 
+require_once __DIR__ . '/include/VjsMetadataCodec.php';
+
 /**
  * This class is used to expose maintenance methods to the plugins manager
  * It must extends PluginMaintain and be named "PLUGINID_maintain"
@@ -8,6 +10,12 @@ defined('PHPWG_ROOT_PATH') or die('Hacking attempt!');
  */
 class piwigo_videojs_maintain extends PluginMaintain
 {
+  private const LEGACY_PLAYERS = array(
+    'vjs-4-player.tpl',
+    'vjs-5-player.tpl',
+    'vjs-6-player.tpl',
+  );
+
   private $default_conf = array(
     'skin' => 'vjs-default-skin',
     'max_height' => '720',
@@ -28,10 +36,6 @@ class piwigo_videojs_maintain extends PluginMaintain
   );
 
   private $default_sync_options = array(
-    'mediainfo' => 'mediainfo',
-    'ffmpeg' => 'ffmpeg',
-    'exiftool' => 'exiftool',
-    'ffprobe' => 'ffprobe',
     'metadata' => true,
     'representative' => true,
     'poster' => true,
@@ -41,7 +45,7 @@ class piwigo_videojs_maintain extends PluginMaintain
     'posteroverwrite' => false,
     'thumb' => false,
     'thumbsec' => 5,
-    'thumbsize' => "120x68",
+    'thumbsize' => '120x68',
     'thumboverwrite' => false,
     'simulate' => true,
     'cat_id' => 0,
@@ -57,7 +61,48 @@ class piwigo_videojs_maintain extends PluginMaintain
     global $prefixeTable;
 
     // Class members can't be declared with computed values so initialization is done here
-    $this->table = $prefixeTable . 'image_videojs';
+    $this->table = (isset($prefixeTable) && is_string($prefixeTable) ? $prefixeTable : '') . 'image_videojs';
+  }
+
+  /**
+   * Normalizes vjs_conf, migrating purged legacy Video.js v4/v5/v6 player templates
+   * to vjs-7-player.tpl and removing missing legacy skin names.
+   *
+   * @param array<string, mixed> $config
+   * @return array<string, mixed>
+   */
+  private function normalizePlayerConf(array $config): array
+  {
+    if (isset($config['player']) && in_array($config['player'], self::LEGACY_PLAYERS, true))
+    {
+      $config['player'] = 'vjs-7-player.tpl';
+    }
+    if (isset($config['skin']) && $config['skin'] === 'vjs-redtube-skin')
+    {
+      $config['skin'] = 'vjs-default-skin';
+    }
+    return $config;
+  }
+
+  /**
+   * Migrates persisted vjs_conf when a legacy Video.js 4/5/6 player template is configured.
+   */
+  private function migrateLegacyConfigIfNeeded(): void
+  {
+    global $conf;
+
+    if (empty($conf['vjs_conf']))
+    {
+      return;
+    }
+
+    $decoded = VjsMetadataCodec::decodeConfig($conf['vjs_conf'], $this->default_conf);
+    $normalized = $this->normalizePlayerConf($decoded);
+
+    if ($normalized !== $decoded || !is_array($conf['vjs_conf']))
+    {
+      conf_update_param('vjs_conf', $normalized, true);
+    }
   }
 
   /**
@@ -70,83 +115,52 @@ class piwigo_videojs_maintain extends PluginMaintain
   {
     global $conf;
 
-    // add config parameter
+    // add config parameter (always pass native PHP array to conf_update_param)
     if (empty($conf['vjs_conf']))
     {
       conf_update_param('vjs_conf', $this->default_conf, true);
-      
+
       /* Add a comment to the entry */
-      $q = 'UPDATE '.CONFIG_TABLE.' SET `comment` = "Player settings for piwigo-videojs plugin" WHERE `param` = "vjs_conf";';
-      pwg_query( $q );
+      $q = 'UPDATE ' . CONFIG_TABLE . " SET `comment` = 'Player settings for piwigo-videojs plugin' WHERE `param` = 'vjs_conf';";
+      pwg_query($q);
     }
     else
     {
-      $old_conf = safe_unserialize($conf['vjs_conf']);
-
-      foreach ($this->default_conf as $conf_settings_group_key => $conf_settings_group_value)
-      {
-        if (!isset($old_conf[$conf_settings_group_key]))
-        {
-          $old_conf[$conf_settings_group_key] = $conf_settings_group_value;
-        }
-        else
-        {
-          if (is_array($conf_settings_group_value))
-          {
-            foreach ($conf_settings_group_value as $key => $value)
-            {
-              if (!isset($old_conf[$conf_settings_group_key][$key]))
-              {
-                $old_conf[$conf_settings_group_key][$key] = $value;
-              }
-            }
-          }
-        }
-      }
-
+      $old_conf = VjsMetadataCodec::decodeConfig($conf['vjs_conf'], $this->default_conf);
+      $old_conf = $this->normalizePlayerConf($old_conf);
       conf_update_param('vjs_conf', $old_conf, true);
     }
 
-    // add sync parameters (why a second parameter ?!?). Simpler than vjs_conf because a simpler array
-    // with scalar value. No sub-arrays.
+    // add sync parameters (native array, never storing executable binary paths in DB)
     if (empty($conf['vjs_sync']))
     {
       conf_update_param('vjs_sync', $this->default_sync_options, true);
 
       /* Add a comment to the entry */
-      $q = 'UPDATE '.CONFIG_TABLE.' SET `comment` = "Sync settings for piwigo-videojs plugin" WHERE `param` = "vjs_sync";';
-      pwg_query( $q );
+      $q = 'UPDATE ' . CONFIG_TABLE . " SET `comment` = 'Sync settings for piwigo-videojs plugin' WHERE `param` = 'vjs_sync';";
+      pwg_query($q);
     }
     else
     {
-      $old_conf = safe_unserialize($conf['vjs_sync']);
-
-      foreach ($this->default_sync_options as $sync_option_key => $sync_option_value)
-      {
-        if (!isset($old_conf[$sync_option_key]))
-        {
-          $old_conf[$sync_option_key] = $sync_option_value;
-        }
-      }
-
-      conf_update_param('vjs_sync', $old_conf, true);
+      $old_sync = VjsMetadataCodec::decodeConfig($conf['vjs_sync'], $this->default_sync_options);
+      unset($old_sync['mediainfo'], $old_sync['ffmpeg'], $old_sync['exiftool'], $old_sync['ffprobe']);
+      conf_update_param('vjs_sync', $old_sync, true);
     }
 
     // Keep customCSS separate as it can be big entry
-    if (empty($conf['vjs_customcss']))
+    if (!isset($conf['vjs_customcss']))
     {
-      conf_update_param('vjs_customcss', '');
+      conf_update_param('vjs_customcss', '', true);
     }
 
-    // add a new table
+    // add a new table using InnoDB + utf8mb4 + MEDIUMTEXT
     pwg_query('
-CREATE TABLE IF NOT EXISTS `'.$this->table.'` (
-  `id` mediumint(8) unsigned NOT NULL,
-  `metadata` text DEFAULT NULL,
+CREATE TABLE IF NOT EXISTS `' . $this->table . '` (
+  `id` int(11) unsigned NOT NULL,
+  `metadata` MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `date_metadata_update` DATE DEFAULT NULL,
-  PRIMARY KEY (id)
-) ENGINE=MyISAM DEFAULT CHARSET=utf8
-;');
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;');
   }
 
   /**
@@ -157,6 +171,7 @@ CREATE TABLE IF NOT EXISTS `'.$this->table.'` (
    */
   function activate($plugin_version, &$errors=array())
   {
+    $this->migrateLegacyConfigIfNeeded();
   }
 
   /**
@@ -177,9 +192,16 @@ CREATE TABLE IF NOT EXISTS `'.$this->table.'` (
    */
   function update($old_version, $new_version, &$errors=array())
   {
-    // I (mistic100) chosed to handle install and update in the same method
-    // you are free to do otherwize
+    // Handle config defaults, legacy player migration, and table creation
     $this->install($new_version, $errors);
+
+    // Upgrade pre-existing MyISAM/utf8/TEXT table to InnoDB/utf8mb4/MEDIUMTEXT
+    pwg_query(
+      'ALTER TABLE `' . $this->table . '` '
+      . 'ENGINE=InnoDB, '
+      . 'CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci, '
+      . 'MODIFY `metadata` MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;'
+    );
   }
 
   /**
@@ -195,7 +217,7 @@ CREATE TABLE IF NOT EXISTS `'.$this->table.'` (
     conf_delete_param('vjs_sync');
     conf_delete_param('vjs_customcss');
 
-    // delete table
-    pwg_query('DROP TABLE `'. $this->table .'`;');
+    // delete table safely
+    pwg_query('DROP TABLE IF EXISTS `' . $this->table . '`;');
   }
 }

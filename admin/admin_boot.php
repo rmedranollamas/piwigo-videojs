@@ -37,15 +37,28 @@ include_once(dirname(__FILE__).'/admin_batchmanager.php');
 add_event_handler('tabsheet_before_select','vjs_add_tab', 55, 2);
 function vjs_add_tab($sheets, $id)
 {
-	if ($id == 'photo')
+	if ($id === 'photo')
 	{
-		$query = "SELECT id FROM ".IMAGES_TABLE." WHERE ".SQL_VIDEOS." AND id = ".$_GET['image_id'].";";
+		$pattern_id = defined('PATTERN_ID') ? PATTERN_ID : '/^\d+$/';
+		if (
+			!isset($_GET['image_id'])
+			|| !is_scalar($_GET['image_id'])
+			|| preg_match($pattern_id, (string) $_GET['image_id']) !== 1
+			|| preg_match('/^\d+$/', (string) $_GET['image_id']) !== 1
+		)
+		{
+			return $sheets;
+		}
+
+		$image_id = (int) $_GET['image_id'];
+		$query = 'SELECT id FROM '.IMAGES_TABLE.' WHERE '.SQL_VIDEOS.' AND id = '.$image_id.';';
 		$result = pwg_query($query);
 		if (!pwg_db_num_rows($result)) return $sheets;
 
+		$plugin_dir = basename(dirname(__DIR__));
 		$sheets['videojs'] = array(
 			'caption' => 'VideoJS',
-			'url' => get_root_url().'admin.php?page=plugin&amp;section=piwigo-videojs/admin/admin_photo.php&amp;image_id='.$_GET['image_id'],
+			'url' => get_root_url().'admin.php?page=plugin&amp;section='.rawurlencode($plugin_dir.'/admin/admin_photo.php').'&amp;image_id='.$image_id,
 			);
 
 		// The VideoJS tab replaces Rotate and Center of Interest for videos;
