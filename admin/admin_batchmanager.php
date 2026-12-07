@@ -27,6 +27,10 @@
 // Check whether we are indeed included by Piwigo.
 if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 
+require_once dirname(__DIR__) . '/include/VjsMetadataCodec.php';
+require_once dirname(__DIR__) . '/include/VjsSyncOptions.php';
+require_once dirname(__DIR__) . '/include/function_common.php';
+
 // Hook to add a new filter in the batch mode
 add_event_handler('get_batch_manager_prefilters', 'vjs_get_batch_manager_prefilters');
 function vjs_get_batch_manager_prefilters($prefilters)
@@ -37,20 +41,20 @@ function vjs_get_batch_manager_prefilters($prefilters)
     return $prefilters;
 }
 
-// Hook to perfom the filter in the batch mode
+// Hook to perform the filter in the batch mode
 add_event_handler('perform_batch_manager_prefilters', 'vjs_perform_batch_manager_prefilters', 50, 2);
 function vjs_perform_batch_manager_prefilters($filter_sets, $prefilter)
 {
-    if ($prefilter==="videojs0")
-        $filter = "";
-    else if ($prefilter==="videojs1")
-        $filter = "AND `representative_ext` IS NOT NULL";
-    else if ($prefilter==="videojs2")
-        $filter = "AND `representative_ext` IS NULL";
+    if ($prefilter === 'videojs0')
+        $filter = '';
+    else if ($prefilter === 'videojs1')
+        $filter = 'AND `representative_ext` IS NOT NULL';
+    else if ($prefilter === 'videojs2')
+        $filter = 'AND `representative_ext` IS NULL';
 
-    if ( isset($filter) )
+    if (isset($filter))
     {
-        $query = "SELECT id FROM ".IMAGES_TABLE." WHERE ".SQL_VIDEOS." ".$filter;
+        $query = 'SELECT id FROM ' . IMAGES_TABLE . ' WHERE ' . SQL_VIDEOS . ' ' . $filter;
         $filter_sets[] = array_from_query($query, 'id');
     }
     return $filter_sets;
@@ -62,172 +66,178 @@ function vjs_loc_end_element_set_global()
 {
     global $template, $conf;
 
-    $template->append('element_set_global_plugins_actions',
-        array('ID' => 'videojs', 'NAME'=>l10n('VIDEOS_METADATA_POSTERS'), 'CONTENT' => vjs_sync_options_html($conf['vjs_sync'])));
+    $template->append(
+        'element_set_global_plugins_actions',
+        array(
+            'ID'      => 'videojs',
+            'NAME'    => l10n('VIDEOS_METADATA_POSTERS'),
+            'CONTENT' => vjs_sync_options_html($conf['vjs_sync'] ?? array()),
+        )
+    );
 }
 
 // Build the sync options form fields, shared with the VideoJS tab of the photo edit page
 function vjs_sync_options_html($sync_options, $metadata_title = true, $thumbsize_inline = false)
 {
-    $metadata_checked ='';
-    if ($sync_options['metadata']) {
-        $metadata_checked = 'checked="checked"';
+    if ($sync_options instanceof VjsSyncOptions)
+    {
+        $opts = $sync_options->toRuntimeArray();
     }
-    $representative_checked = '';
-    if ($sync_options['representative']) {
-        $representative_checked = 'checked="checked"';
+    elseif (is_array($sync_options))
+    {
+        $defaults = (new VjsSyncOptions())->toRuntimeArray();
+        $opts = array_merge($defaults, $sync_options);
     }
-    $poster_checked = '';
-    if ($sync_options['poster']) {
-        $poster_checked = 'checked="checked"';
+    else
+    {
+        $opts = VjsSyncOptions::fromConfig($sync_options)->toRuntimeArray();
     }
-    $posteroverwrite_checked = '';
-    if ($sync_options['posteroverwrite']) {
-        $posteroverwrite_checked = 'checked="checked"';
-    }
-    $jpg_output_checked = '';
-    $png_output_checked = '';
-    if ($sync_options['output'] == 'jpg') {
-        $jpg_output_checked = 'checked="checked"';
-    }
-    else if ($sync_options['output'] == 'png') {
-        $png_output_checked = 'checked="checked"';
-    }
-    else {
-        $jpg_output_checked = 'checked="checked"';
-    }
-    $posteroverlay_checked = '';
-    if ($sync_options['posteroverlay']) {
-        $posteroverlay_checked ='checked="checked"';
-    }
-    $thumb_checked = '';
-    if ($sync_options['thumb']) {
-        $thumb_checked = 'checked="checked"';
-    }
-    $thumboverwrite_checked = '';
-    if (!empty($sync_options['thumboverwrite'])) {
-        $thumboverwrite_checked = 'checked="checked"';
-    }
-    
+
+    $e = static function ($value): string {
+        return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    };
+
+    $metadata_checked = !empty($opts['metadata']) ? 'checked="checked"' : '';
+    $representative_checked = !empty($opts['representative']) ? 'checked="checked"' : '';
+    $poster_checked = !empty($opts['poster']) ? 'checked="checked"' : '';
+    $posteroverwrite_checked = !empty($opts['posteroverwrite']) ? 'checked="checked"' : '';
+    $output = isset($opts['output']) ? strtolower((string) $opts['output']) : 'jpg';
+    $jpg_output_checked = ($output === 'png') ? '' : 'checked="checked"';
+    $png_output_checked = ($output === 'png') ? 'checked="checked"' : '';
+    $posteroverlay_checked = !empty($opts['posteroverlay']) ? 'checked="checked"' : '';
+    $thumb_checked = !empty($opts['thumb']) ? 'checked="checked"' : '';
+    $thumboverwrite_checked = !empty($opts['thumboverwrite']) ? 'checked="checked"' : '';
+
+    $postersec_val = $e($opts['postersec'] ?? 4);
+    $thumbsec_val = $e($opts['thumbsec'] ?? 5);
+    $thumbsize_val = $e($opts['thumbsize'] ?? VjsSyncOptions::DEFAULT_THUMBSIZE);
+
     return '
-    '.($metadata_title ? '<legend>'.l10n('SYNC_METADATA').'</legend>' : '').'
-    <small><strong>'.l10n('SYNC_REQUIRE').'</strong></small>
+    ' . ($metadata_title ? '<legend>' . $e(l10n('SYNC_METADATA')) . '</legend>' : '') . '
+    <small><strong>' . l10n('SYNC_REQUIRE') . '</strong></small>
     <ul>
       <li>
-        <label><input type="checkbox" name="vjs_metadata" value="1" '.$metadata_checked.'/> '.l10n('Synchronize metadata').'</label>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_METADATA_DESC').'"></a>
+        <label><input type="checkbox" name="vjs_metadata" value="1" ' . $metadata_checked . '/> ' . $e(l10n('Synchronize metadata')) . '</label>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_METADATA_DESC')) . '"></a>
       </li>
     </ul>
-    <legend>'.l10n('SYNC_POSTER_TITLE').'</legend>
+    <legend>' . $e(l10n('SYNC_POSTER_TITLE')) . '</legend>
     <ul>
       <li>
-        <label><input type="checkbox" name="vjs_representative" value="1" '.$representative_checked.'> '.l10n('SYNC_REPRESENTATIVES').' </label>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_REPRESENTATIVES_DESC').'"></a>
+        <label><input type="checkbox" name="vjs_representative" value="1" ' . $representative_checked . '> ' . $e(l10n('SYNC_REPRESENTATIVES')) . ' </label>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_REPRESENTATIVES_DESC')) . '"></a>
       </li>
     </ul>
-    <small><strong>'.l10n('SYNC_POSTER_REQUIRE').'</strong></small>
+    <small><strong>' . l10n('SYNC_POSTER_REQUIRE') . '</strong></small>
     <ul>
       <li>
-        <label><input type="checkbox" name="vjs_poster" value="1" '.$poster_checked.'> '.l10n('SYNC_POSTER').'</label>
-        <input type="text" name="vjs_postersec" value="'.$sync_options['postersec'].'" size="2" required/>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_POSTER_DESC').'"></a>
+        <label><input type="checkbox" name="vjs_poster" value="1" ' . $poster_checked . '> ' . $e(l10n('SYNC_POSTER')) . '</label>
+        <input type="text" name="vjs_postersec" value="' . $postersec_val . '" size="2" required/>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_POSTER_DESC')) . '"></a>
       </li>
       <li>
-        <label><input type="checkbox" name="vjs_posteroverwrite" value="1" '.$posteroverwrite_checked.'> '.l10n('SYNC_POSTEROVERWRITE').'</label>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_POSTEROVERWRITE_DESC').'"></a>
+        <label><input type="checkbox" name="vjs_posteroverwrite" value="1" ' . $posteroverwrite_checked . '> ' . $e(l10n('SYNC_POSTEROVERWRITE')) . '</label>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_POSTEROVERWRITE_DESC')) . '"></a>
       </li>
       <li>
-        <label>'.l10n('SYNC_OUTPUT').'</label>
-        <label><input type="radio" name="vjs_output" value="jpg" '.$jpg_output_checked.'/> JPG</label>
-        &nbsp;<label><input type="radio" name="vjs_output" value="png" '.$png_output_checked.'/> PNG</label>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_OUTPUT_DESC').'"></a>
+        <label>' . $e(l10n('SYNC_OUTPUT')) . '</label>
+        <label><input type="radio" name="vjs_output" value="jpg" ' . $jpg_output_checked . '/> JPG</label>
+        &nbsp;<label><input type="radio" name="vjs_output" value="png" ' . $png_output_checked . '/> PNG</label>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_OUTPUT_DESC')) . '"></a>
       </li>
       <li>
-        <label><input type="checkbox" name="vjs_posteroverlay" value="1" '.$posteroverlay_checked.'> '.l10n('SYNC_POSTEROVERLAY').'</label>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_POSTEROVERLAY_DESC').'"></a>
+        <label><input type="checkbox" name="vjs_posteroverlay" value="1" ' . $posteroverlay_checked . '> ' . $e(l10n('SYNC_POSTEROVERLAY')) . '</label>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_POSTEROVERLAY_DESC')) . '"></a>
       </li>
     </ul>
-    <legend>'.l10n('SYNC_THUMB').'</legend>
-    <small><strong>'.l10n('SYNC_POSTER_REQUIRE').'</strong></small>
+    <legend>' . $e(l10n('SYNC_THUMB')) . '</legend>
+    <small><strong>' . l10n('SYNC_POSTER_REQUIRE') . '</strong></small>
     <ul>
       <li>
-        <label><input type="checkbox" name="vjs_thumb" value="1" '.$thumb_checked.'/> '.l10n('SYNC_THUMBSEC').'</label>
-        <input type="text" name="vjs_thumbsec" value="'.$sync_options['thumbsec'].'" size="2" required/>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_THUMBSEC_DESC').'"></a>
+        <label><input type="checkbox" name="vjs_thumb" value="1" ' . $thumb_checked . '/> ' . $e(l10n('SYNC_THUMBSEC')) . '</label>
+        <input type="text" name="vjs_thumbsec" value="' . $thumbsec_val . '" size="2" required/>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_THUMBSEC_DESC')) . '"></a>
       </li>
       <li>
-        <label><input type="checkbox" name="vjs_thumboverwrite" value="1" '.$thumboverwrite_checked.'> '.l10n('SYNC_THUMBOVERWRITE').'</label>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_THUMBOVERWRITE_DESC').'"></a>
+        <label><input type="checkbox" name="vjs_thumboverwrite" value="1" ' . $thumboverwrite_checked . '> ' . $e(l10n('SYNC_THUMBOVERWRITE')) . '</label>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_THUMBOVERWRITE_DESC')) . '"></a>
       </li>
       <li>
-        <label>'.l10n('SYNC_THUMBSIZE').'</label>'.($thumbsize_inline ? '' : '<br/>').'
-        <input type="text" name="vjs_thumbsize" value="'.$sync_options['thumbsize'].'" size="6" placeholder="120x68" required/>
-        <a class="icon-info-circled-1" title="'.l10n('SYNC_THUMBSIZE_DESC').'"></a>
+        <label>' . $e(l10n('SYNC_THUMBSIZE')) . '</label>' . ($thumbsize_inline ? '' : '<br/>') . '
+        <input type="text" name="vjs_thumbsize" value="' . $thumbsize_val . '" size="6" placeholder="120x68" required/>
+        <a class="icon-info-circled-1" title="' . $e(l10n('SYNC_THUMBSIZE_DESC')) . '"></a>
       </li>
     </ul>
 ';
 }
 
 // Read the sync options submitted by the form built by vjs_sync_options_html(),
-// and save them in the database (in simulation mode) as the user's defaults
-function vjs_sync_options_from_post($sync_options)
+// validate strictly via VjsSyncOptions::fromPost(), and persist as a native array
+function vjs_sync_options_from_post($sync_options, ?array &$warnings = null)
 {
-    // Override default value from the form
-    $sync_options_form = array(
-        'metadata'          => isset($_POST['vjs_metadata']),
-        'representative'    => isset($_POST['vjs_representative']),
-        'poster'            => isset($_POST['vjs_poster']),
-        'postersec'         => $_POST['vjs_postersec'],
-        'output'            => $_POST['vjs_output'],
-        'posteroverlay'     => isset($_POST['vjs_posteroverlay']),
-        'posteroverwrite'   => isset($_POST['vjs_posteroverwrite']),
-        'thumb'             => isset($_POST['vjs_thumb']),
-        'thumbsec'          => $_POST['vjs_thumbsec'],
-        'thumbsize'         => $_POST['vjs_thumbsize'],
-        'thumboverwrite'    => isset($_POST['vjs_thumboverwrite']),
-        'simulate'          => false,
-    );
+    $base = $sync_options instanceof VjsSyncOptions
+        ? $sync_options
+        : VjsSyncOptions::fromConfig($sync_options);
 
-    // Ensure thumbsec remains bewteen 1 and 60 seconds
-    $sync_options_form['thumbsec'] = max(1, $sync_options_form['thumbsec']);
-    $sync_options_form['thumbsec'] = min($sync_options_form['thumbsec'], 60);
+    $parsed = VjsSyncOptions::fromPost($_POST, $base, 'vjs_', true);
+    $validated = $parsed['options'];
+    $warnings = $parsed['warnings'];
 
-    // Merge default value with user data from the form
-    $sync_options = array_merge($sync_options, $sync_options_form);
+    // Update sync options in DB as a native PHP array in simulation mode
+    conf_update_param('vjs_sync', $validated->toPersistedArray(), true);
 
-    // Update sync options in DB but in simulation mode
-    $sync_options_backup = $sync_options;
-    $sync_options_backup['simulate'] = true;
-    conf_update_param('vjs_sync', serialize($sync_options_backup));
-
-    return $sync_options;
+    return $validated->toRuntimeArray();
 }
 
-// Hook to perform the action on in global mode
+// Hook to perform the action in global mode
 add_event_handler('element_set_global_action', 'vjs_element_set_global_action', 50, 2);
 function vjs_element_set_global_action($action, $collection)
 {
-    if ($action!=="videojs")
+    if ($action !== 'videojs')
         return;
 
     global $page, $conf, $prefixeTable;
 
-    $query = 'SELECT id, file, path, representative_ext
-            FROM '.IMAGES_TABLE.'
-            WHERE id IN ('.implode(',',$collection).')';
-
-    // Update sync options if submitted in admin site
-    $sync_options = $conf['vjs_sync'];
-    if (isset($_POST['submit']))
+    $ids = array_values(array_filter(array_map('intval', is_array($collection) ? $collection : array()), static function (int $id): bool {
+        return $id > 0;
+    }));
+    if ($ids === array())
     {
-        $sync_options = vjs_sync_options_from_post($sync_options);
+        return;
     }
 
-    // Do the work, share with admin sync and photo
-    require_once(dirname(__FILE__).'/../include/function_sync.php');
+    $query = 'SELECT id, file, path, representative_ext'
+        . ' FROM ' . IMAGES_TABLE
+        . ' WHERE id IN (' . implode(',', $ids) . ')';
 
-    $page['errors'] = $errors;
-    $page['warnings'] = $warnings;
-    $page['infos'] = $infos;
+    // Update sync options if submitted in admin site
+    $parseWarnings = array();
+    $baseOpts = VjsSyncOptions::fromConfig($conf['vjs_sync'] ?? array());
+    if (isset($_POST['submit']))
+    {
+        $sync_options = vjs_sync_options_from_post($baseOpts, $parseWarnings);
+    }
+    else
+    {
+        $sync_options = $baseOpts->toRuntimeArray();
+        $sync_options['simulate'] = false;
+    }
+
+    // Do the work, shared with admin sync and photo
+    if (!function_exists('vjs_run_sync'))
+    {
+        $savedQuery = $query;
+        unset($query);
+        require_once dirname(__DIR__) . '/include/function_sync.php';
+        $query = $savedQuery;
+    }
+    $syncResult = vjs_run_sync($query, $sync_options, $parseWarnings);
+
+    $escapeMsg = static function ($m): string {
+        return htmlspecialchars((string) $m, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    };
+    $page['errors'] = array_map($escapeMsg, $syncResult['errors']);
+    $page['warnings'] = array_map($escapeMsg, $syncResult['warnings']);
+    $page['infos'] = array_map($escapeMsg, $syncResult['infos']);
 }
 ?>

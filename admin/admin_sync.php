@@ -27,82 +27,105 @@
 // Check whether we are indeed included by Piwigo.
 if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 
-// Update sync options if submitted in admin site
-$sync_options = $conf['vjs_sync'];
-if ( isset($_POST['submit']) and isset($_POST['postersec']) )
+// Defense-in-depth administrator & synchronization policy checks
+check_status(ACCESS_ADMINISTRATOR);
+global $template, $conf, $page, $prefixeTable;
+if (empty($conf['enable_synchronization']))
 {
-    // Override default value from the form
-    $sync_options_form = array(
-        'metadata'          => isset($_POST['metadata']),
-        'representative'    => isset($_POST['representative']),
-        'poster'            => isset($_POST['poster']),
-        'postersec'         => $_POST['postersec'],
-        'output'            => $_POST['output'],
-        'posteroverlay'     => isset($_POST['posteroverlay']),
-        'posteroverwrite'   => isset($_POST['posteroverwrite']),
-        'thumb'             => isset($_POST['thumb']),
-        'thumbsec'          => $_POST['thumbsec'],
-        'thumbsize'         => $_POST['thumbsize'],
-        'thumboverwrite'    => isset($_POST['thumboverwrite']),
-        'simulate'          => isset($_POST['simulate']),
-        'cat_id'            => isset($_POST['cat_id']) ? (int)$_POST['cat_id'] : 0,
-        'subcats_included'  => isset($_POST['subcats_included']),
-    );
+    access_denied();
+    return;
+}
 
-    // Merge default value with user configuration
-    $sync_options = array_merge($sync_options, $sync_options_form);
+require_once dirname(__DIR__) . '/include/VjsMetadataCodec.php';
+require_once dirname(__DIR__) . '/include/VjsSyncOptions.php';
+require_once dirname(__DIR__) . '/include/function_common.php';
 
-    // Update sync options in DB but in simulation mode
-    $sync_options_backup = $sync_options;
-    $sync_options_backup['simulate'] = true;
-    conf_update_param('vjs_sync', serialize($sync_options_backup));
+// Hydrate validated sync options from persisted config
+$syncOptsObj = VjsSyncOptions::fromConfig($conf['vjs_sync'] ?? array());
+$sync_options = $syncOptsObj->toPersistedArray();
 
-    // Filter on selected ablum
-    if ( $sync_options['cat_id'] != 0 )
+// Update sync options if submitted in admin site
+if (isset($_POST['submit']) && isset($_POST['postersec']))
+{
+    check_pwg_token();
+
+    $parsed = VjsSyncOptions::fromPost($_POST, $syncOptsObj, '', false);
+    $syncOptsObj = $parsed['options'];
+    $warnings = $parsed['warnings'];
+
+    // Update sync options in DB as a native PHP array in simulation mode
+    $persisted = $syncOptsObj->toPersistedArray();
+    conf_update_param('vjs_sync', $persisted, true);
+
+    // Filter on selected album safely (fixes empty IN() & MySQL ONLY_FULL_GROUP_BY)
+    $query = null;
+    if ($syncOptsObj->catId > 0)
     {
-        $query='
-            SELECT id FROM '.CATEGORIES_TABLE.'
-            WHERE ';
-            if ( $sync_options['subcats_included'])
-                $query .= 'uppercats REGEXP \'(^|,)'.$sync_options['cat_id'].'(,|$)\'';
-            else
-                $query .= 'id='.$sync_options['cat_id'];
-        $cat_ids = array_from_query($query, 'id');
-        $query='
-            SELECT id, file, path, representative_ext
-            FROM '.IMAGES_TABLE.' INNER JOIN '.IMAGE_CATEGORY_TABLE.' ON id=image_id
-            WHERE '. SQL_VIDEOS .'
-            AND category_id IN ('.implode(',', $cat_ids).')
-            GROUP BY id';
+        $catId = $syncOptsObj->catId;
+        $catQuery = 'SELECT id FROM ' . CATEGORIES_TABLE . ' WHERE '
+            . ($syncOptsObj->subcatsIncluded
+                ? "uppercats REGEXP '(^|,)" . $catId . "(,|$)'"
+                : 'id = ' . $catId);
+        $cat_ids = array_map('intval', array_from_query($catQuery, 'id'));
+        if ($cat_ids !== array())
+        {
+            $query = 'SELECT DISTINCT i.id, i.file, i.path, i.representative_ext'
+                . ' FROM ' . IMAGES_TABLE . ' i'
+                . ' INNER JOIN ' . IMAGE_CATEGORY_TABLE . ' ic ON i.id = ic.image_id'
+                . ' WHERE ' . SQL_VIDEOS
+                . ' AND ic.category_id IN (' . implode(',', $cat_ids) . ')';
+        }
     }
     else
     {
-        $query = 'SELECT id, file, path, representative_ext
-            FROM '.IMAGES_TABLE.'
-            WHERE '.SQL_VIDEOS.';';
+        $query = 'SELECT id, file, path, representative_ext'
+            . ' FROM ' . IMAGES_TABLE
+            . ' WHERE ' . SQL_VIDEOS . ';';
     }
 
-    // Do the work, share with batch manager
-    require_once(dirname(__FILE__).'/../include/function_sync.php');
+    if ($query !== null)
+    {
+        // Load function_sync.php without triggering procedural auto-run when $query is set
+        if (!function_exists('vjs_run_sync'))
+        {
+            $savedQuery = $query;
+            unset($query);
+            require_once dirname(__DIR__) . '/include/function_sync.php';
+            $query = $savedQuery;
+        }
 
-    // Send sync result to template
-    $template->assign('sync_errors', $errors );
-    $template->assign('sync_warnings', $warnings );
-    if (isset($sync_infos)) {
-        $template->assign('sync_infos', $sync_infos );
+        $syncResult = vjs_run_sync($query, $syncOptsObj, $warnings);
+
+        // Send sync result to template
+        $template->assign('sync_errors', $syncResult['errors']);
+        $template->assign('sync_warnings', $syncResult['warnings']);
+        if (!empty($syncResult['sync_infos']))
+        {
+            $template->assign('sync_infos', $syncResult['sync_infos']);
+        }
+        $template->assign('update_result', $syncResult['summary']);
+    }
+    else
+    {
+        $warnings[] = l10n('No matching album found for synchronization.');
+        $template->assign('sync_errors', array());
+        $template->assign('sync_warnings', $warnings);
+        $template->assign(
+            'update_result',
+            array(
+                'NB_ELEMENTS_POSTER'     => 0,
+                'NB_ELEMENTS_THUMB'      => 0,
+                'NB_ELEMENTS_EXIF'       => 0,
+                'NB_ELEMENTS_CANDIDATES' => 0,
+                'NB_ERRORS'              => 0,
+                'NB_WARNINGS'            => count($warnings),
+            )
+        );
     }
 
-    // Send result to templates
-    $template->assign(
-        'update_result',
-        array(
-            'NB_ELEMENTS_POSTER'        => $posters,
-            'NB_ELEMENTS_THUMB'         => $thumbs,
-            'NB_ELEMENTS_EXIF'          => $metadata,
-            'NB_ELEMENTS_CANDIDATES'    => $videos,
-            'NB_ERRORS'                 => count($errors),
-            'NB_WARNINGS'               => count($warnings),
-    ));
+    // Preserve submitted simulate state for post-submit UI render
+    $sync_options = $persisted;
+    $sync_options['simulate'] = $syncOptsObj->simulate;
 }
 
 // Send user options result to template
@@ -110,40 +133,38 @@ $template->assign($sync_options);
 
 /* Get statistics */
 // All videos with supported extensions by VideoJS
-$query = "SELECT COUNT(*) FROM ".IMAGES_TABLE." WHERE ".SQL_VIDEOS.";";
-list($nb_videos) = pwg_db_fetch_row( pwg_query($query) );
+$query = 'SELECT COUNT(*) FROM ' . IMAGES_TABLE . ' WHERE ' . SQL_VIDEOS . ';';
+$row = pwg_db_fetch_row(pwg_query($query));
+$nb_videos = (is_array($row) && isset($row[0])) ? (int) $row[0] : 0;
 
 // All videos with supported extensions by VideoJS and thumb
-$query = "SELECT COUNT(*) FROM ".IMAGES_TABLE." WHERE `representative_ext` IS NOT NULL AND ".SQL_VIDEOS.";";
-list($nb_videos_thumb) = pwg_db_fetch_row( pwg_query($query) );
+$query = 'SELECT COUNT(*) FROM ' . IMAGES_TABLE . ' WHERE `representative_ext` IS NOT NULL AND ' . SQL_VIDEOS . ';';
+$row = pwg_db_fetch_row(pwg_query($query));
+$nb_videos_thumb = (is_array($row) && isset($row[0])) ? (int) $row[0] : 0;
 
 // All videos with supported extensions by VideoJS and with GPS data
-$query = "SELECT COUNT(*) FROM ".IMAGES_TABLE." WHERE `latitude` IS NOT NULL and `longitude` IS NOT NULL AND ".SQL_VIDEOS.";";
-list($nb_videos_geotagged) = pwg_db_fetch_row( pwg_query($query) );
+$query = 'SELECT COUNT(*) FROM ' . IMAGES_TABLE . ' WHERE `latitude` IS NOT NULL AND `longitude` IS NOT NULL AND ' . SQL_VIDEOS . ';';
+$row = pwg_db_fetch_row(pwg_query($query));
+$nb_videos_geotagged = (is_array($row) && isset($row[0])) ? (int) $row[0] : 0;
 
-
-if (isset($_POST['cat_id']) and is_numeric($_POST['cat_id']))
-{
-	$cat_selected = array($sync_options['cat_id']);
-}
-else
-{
-	$cat_selected = array();
-}
-$query = 'SELECT id, CONCAT(name, IF(dir IS NULL, " (V)", "") ) AS name, uppercats, global_rank  FROM '.CATEGORIES_TABLE;
-display_select_cat_wrapper($query,
-                           $cat_selected,
-                           'categories',
-                           false);
+$cat_selected = $syncOptsObj->catId > 0 ? array($syncOptsObj->catId) : array(0);
+$query = "SELECT id, CONCAT(name, IF(dir IS NULL, ' (V)', '') ) AS name, uppercats, global_rank FROM " . CATEGORIES_TABLE;
+display_select_cat_wrapper(
+    $query,
+    $cat_selected,
+    'categories',
+    false
+);
 
 // Send value to template
 $template->assign(
     array(
-        'SUBCATS_INCLUDED_CHECKED'  => $sync_options['subcats_included'] ? 'checked="checked"' : '',
-        'NB_VIDEOS'                 => $nb_videos,
-        'NB_VIDEOS_GEOTAGGED'       => $nb_videos_geotagged,
-        'NB_VIDEOS_THUMB'           => $nb_videos_thumb,
-        'VIDEOJS_PATH'              => VIDEOJS_PATH,
+        'PWG_TOKEN'                => get_pwg_token(),
+        'SUBCATS_INCLUDED_CHECKED' => !empty($sync_options['subcats_included']) ? 'checked="checked"' : '',
+        'NB_VIDEOS'                => $nb_videos,
+        'NB_VIDEOS_GEOTAGGED'      => $nb_videos_geotagged,
+        'NB_VIDEOS_THUMB'          => $nb_videos_thumb,
+        'VIDEOJS_PATH'             => VIDEOJS_PATH,
     )
 );
 

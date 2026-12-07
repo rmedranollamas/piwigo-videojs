@@ -40,6 +40,12 @@ function add_movie_frame($src, $dest=null)
   {
     $dest = $src;
   }
+
+  // Refuse to read or overwrite symlinks (SEC-EXEC-010)
+  if (is_link($src) || is_link($dest))
+  {
+    return;
+  }
   
   // we need gd library
   if (!function_exists('imagecreatetruecolor'))
@@ -53,27 +59,40 @@ function add_movie_frame($src, $dest=null)
   {
     case 'jpg':
     case 'jpeg':
-      $srcImage = imagecreatefromjpeg($src);
+      $srcImage = @imagecreatefromjpeg($src);
       break;
     case 'png':
-      $srcImage = imagecreatefrompng($src);
+      $srcImage = @imagecreatefrompng($src);
       break;
     case 'gif':
-      $srcImage = imagecreatefromgif($src);
+      $srcImage = @imagecreatefromgif($src);
       break;
     default:
       if ($dest != $src) copy($src, $dest);
       return;
   }
+
+  if ($srcImage === false)
+  {
+    return;
+  }
   
   // source properties
   $srcWidth = imagesx($srcImage);
   $srcHeight = imagesy($srcImage);
+  if ($srcWidth <= 0 || $srcHeight <= 0)
+  {
+    return;
+  }
   $const = intval($srcWidth * 0.04);
   $bandRadius = floor($const/8);
 
   // band properties
   $imgBand = imagecreatetruecolor($srcWidth + 6*$const, $srcHeight + 3*$const);
+  if ($imgBand === false)
+  {
+    return;
+  }
   
   $black = imagecolorallocate($imgBand, 0, 0, 0);
   $white = imagecolorallocate($imgBand, 245, 245, 245);
