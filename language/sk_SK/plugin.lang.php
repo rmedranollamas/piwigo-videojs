@@ -24,9 +24,8 @@ $lang['PRELOAD_DESC'] = 'Atribút prednačítania informuje prehliadač, či sa 
 $lang['PRELOAD'] = 'Prednačítanie';
 $lang['LOOP_DESC'] = 'Zaisťuje automatické opakovanie videa v slučke';
 $lang['CONTROLS_DESC'] = 'Voľba kontrol nastavuje, či má alebo nemá prehrávač kontrolné prvky, ktoré môže užívateľ používať';
-$lang['SKIN_DESC'] = 'Označte štýl, ktorý chcete použiť pri prehrávači.
-Vyberte štýl, ktorý chcete použiť na prehrávač alebo <a href="http://designer.videojs.com/" target="_blank">vytvorte svoj vlastný skin</a>.';
-$lang['CUSTOMCSS_DESC'] = 'Vlastné CSS sem skopírujte z <a href="http://www.videojs.com/" target="_blank">VideoJS website</a>.';
+$lang['SKIN_DESC'] = 'Vyberte štýl, ktorý chcete použiť na prehrávač alebo <a href="https://videojs.com/guides/skins/" target="_blank">vytvorte svoj vlastný skin</a>.';
+$lang['CUSTOMCSS_DESC'] = 'Vlastné CSS sem skopírujte z <a href="https://videojs.com/" target="_blank">VideoJS website</a>.';
 $lang['CUSTOMCSS'] = 'Vlastné CSS';
 $lang['AUTOPLAY_DESC'] = 'Ak je nastavené automatické prehrávanie, video sa spustí, akonáhle je stránka načítaná (bez zásahu užívateľa). Nie sú podporované zariadenia Apple iOS.';
 $lang['CONTROLS'] = 'Ovládanie';

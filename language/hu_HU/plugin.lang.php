@@ -44,9 +44,9 @@ $lang['METADATA_DESC'] = 'Metaadatok';
 $lang['PLAYER_DESC'] = 'Használandó VJS verzió';
 
 $lang['SKIN'] = 'Bőr';
-$lang['SKIN_DESC'] = 'Válassza ki a videó lejátszó kinézetét, vagy <a href="http://designer.videojs.com/" target="_blank"> hozzon létre sajátot</a>.';
+$lang['SKIN_DESC'] = 'Válassza ki a videó lejátszó kinézetét, vagy <a href="https://videojs.com/guides/skins/" target="_blank"> hozzon létre sajátot</a>.';
 $lang['CUSTOMCSS'] = 'Egyéni CSS';
-$lang['CUSTOMCSS_DESC'] = 'Egyedi CSS beállítások bemásolása <a href="http://www.videojs.com/" target="_blank">VideoJS weboldaláról</a>.';
+$lang['CUSTOMCSS_DESC'] = 'Egyedi CSS beállítások bemásolása <a href="https://videojs.com/" target="_blank">VideoJS weboldaláról</a>.';
 $lang['HEIGHT'] = 'Max magasság';
 $lang['HEIGHT_DESC'] = 'A maximális magasság határozza meg a videó maximális magasságát. Ha a videó magassága nagyobb a maximális magasságnál, akkor a videó mérete lecsökken a maximális magasságra.';
 $lang['UPSCALE'] = 'Felskálázás';

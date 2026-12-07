@@ -32,15 +32,15 @@ $lang['PRELOAD_DESC'] = 'Das preload Attribut informiert den Browser, ob oder ob
 $lang['CONTROLS'] = 'Steuerung';
 $lang['CONTROLS_DESC'] = 'Mit der Steuerungsoption wird festgelegt, ob der Player Steuerelemente, die der Benutzer nutzen kann, hat oder nicht';
 $lang['AUTOPLAY'] = 'autom. abspielen';
-$lang['AUTOPLAY_DESC'] = 'Wenn "autom. abspielen" gesetzt ist, wird das Video, nachdem die Seite geladen ist, abgespielt (ohne jegliche Interaktion durch den Benutzer). WIRD NICHT VON APPLE IOS GERÄTEN UNTERSTÜTZT';
+$lang['AUTOPLAY_DESC'] = 'Wenn „autom. abspielen“ gesetzt ist, wird das Video, nachdem die Seite geladen ist, abgespielt (ohne jegliche Interaktion durch den Benutzer). WIRD NICHT VON APPLE IOS GERÄTEN UNTERSTÜTZT.';
 $lang['LOOP'] = 'Schleife';
-$lang['LOOP_DESC'] = 'Das Attribut "Schleife" startet das Video wieder, nachdem es beendet wurde.';
+$lang['LOOP_DESC'] = 'Das Attribut „Schleife“ startet das Video wieder, nachdem es beendet wurde.';
 $lang['VOLUME'] = 'Lautstärke';
 $lang['VOLUME_DESC'] = 'Die Lautstärkeregelung bestimmt die Lautstärke (0 ist lautlos, 0.5 ist halbe Lautstärke, 1 ist Maximallautstärke).';
 $lang['LANGUAGE'] = 'Sprache';
 $lang['LANGUAGE_DESC'] = 'Player-Sprache festlegen';
 
-$lang['METADATA_DESC'] = 'Metadatenbeschreibung';
+$lang['METADATA_DESC'] = 'Ob Metadaten angezeigt werden sollen oder nicht.';
 
 $lang['PLAYER_DESC'] = 'Wählen Sie die vjs Player Version aus.';
 
@@ -51,7 +51,7 @@ $lang['CUSTOMCSS_DESC'] = 'Benutzer CSS, um von der VideoJS Webseite zu kopieren
 $lang['HEIGHT'] = 'Maximale Höhe';
 $lang['HEIGHT_DESC'] = 'Das Attribut maximale Höhe legt die maximale Anzeigegrösse des Videos fest. Falls die Video-Breite höher ist, als die maximale Höhe, wird das Video entsprechend auf die maximale Höhe verkleinert.';
 $lang['UPSCALE'] = 'Hochrechnen';
-$lang['UPSCALE_DESC'] = 'Die Videogröße wird auf die Maximalbreite hochgerechnet, wenn sie kleiner als diese ist.';
+$lang['UPSCALE_DESC'] = 'Die Videogröße wird auf die Maximalhöhe hochgerechnet, wenn sie kleiner als diese ist.';
 $lang['ZOOMROTATE'] = 'Zoomrate';
 $lang['ZOOMROTATE_DESC'] = 'Benutze die Videometadaten, um das Video zu drehen und zu zoomen.';
 $lang['THUMBNAILS'] = 'Vorschaubilder';
@@ -76,12 +76,11 @@ $lang['SYNC_OUTPUT_DESC'] = 'Wähle das Ausgabeformat für das Poster und das Vo
 $lang['SYNC_POSTEROVERLAY'] = 'Fügt Filmeffekt hinzu';
 $lang['SYNC_POSTEROVERLAY_DESC'] = 'Wende ein Overlay während der Postererstellung an.';
 
-$lang['SYNC_THUMBSEC'] = 'Erstellt jede Sekunde ein Miniaturbild';
+$lang['SYNC_THUMBSEC'] = 'Erstellt alle N Sekunden ein Miniaturbild, wobei N =';
 $lang['SYNC_THUMBSEC_DESC'] = 'Erstellt alle x Sekunden ein Miniaturbild.';
 $lang['SYNC_THUMBSIZE'] = 'Größe des Miniaturbilds';
 $lang['SYNC_THUMBOVERWRITE'] = 'Existierende Miniaturbilder überschreiben';
 $lang['SYNC_THUMBOVERWRITE_DESC'] = 'Überschreibt vorhandene Miniaturbilder durch neue. Falls nicht aktiviert, werden Videos übersprungen, die bereits Miniaturbilder haben.';
-$lang['METADATA_DESC'] = 'Metadatenbeschreibung';
 $lang['SYNC_THUMBSIZE_DESC'] = 'Größe in Pixeln (Standard-Einstellung wird empfohlen, YouTube verwendet 190x68) ';
 $lang['SYNC_WARNINGS_COUNT'] = 'Warnung(en) während der Synchronisierung';
 $lang['VIDEOS_ALL'] = 'Alle Videos';
@@ -92,7 +91,7 @@ $lang['SYNC_RESULTS'] = 'Ergebnisse der Synchronisierung';
 $lang['SYNC_THUMB'] = 'VideoJS-Miniaturansichten';
 $lang['SYNC_THUMBS_NEW'] = 'VideoJS-Miniaturansicht(en) erstellt';
 $lang['SYNC_POSTERS_NEW'] = 'Plakat(e) erstellen';
-$lang['SYNC_POSTER_REQUIRE'] = 'Erfordert <a href="http://www.ffmpeg.org" target="_blank">FFmpeg</a>';
+$lang['SYNC_POSTER_REQUIRE'] = 'Erfordert <a href="https://www.ffmpeg.org" target="_blank">FFmpeg</a>';
 $lang['SYNC_POSTER_TITLE'] = 'Plakate für die Fotogalerie';
 $lang['SYNC_ERROR_COUNT'] = 'Fehler bei der Synchronisierung';
 $lang['SYNC_INTRO'] = 'Synchronisierung von Metadaten und Erstellung von Miniaturansichten für Videos:';
@@ -105,12 +104,12 @@ $lang['METADATA'] = 'Metadaten';
 $lang['METADATA_FILE'] = 'Datei anzeigen:';
 $lang['PLAYER'] = 'Player';
 $lang['PLAYER_TYPE'] = 'Art:';
-$lang['SYNC_REQUIRE'] = 'Erfordert <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="http://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo</a> or <a href="http://www.ffmpeg.org" target="_blank">FFprobe</a>';
+$lang['SYNC_REQUIRE'] = 'Erfordert <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="https://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo</a> oder <a href="https://www.ffmpeg.org" target="_blank">FFprobe</a>';
 $lang['INTRO_CONFIG'] = 'Dieses Plugin:';
-$lang['INTRO_METADATA'] = 'extrahiert Metadaten mit <a href=„https://exiftool.org“ target=„_blank“>ExifTool</a>, <a href=„http://mediaarea.net/en/MediaInfo“ target=„_blank“>MediaInfo</a> or <a href=„http://www.ffmpeg.org“ target=„_blank“>FFprobe</a> (if available)';
-$lang['INTRO_SUPPORT'] = 'Siehe dazu die <a href="https://github.com/xbgmsharp/piwigo-videojs/wiki" target="_blank">plugin documentation</a> für zusätzliche Informationen und sehen Sie sich die <a href="https://piwigo.org/forum/" target="_blank">forums</a> <br/> Um Fehler zu melden und neue Funktionen vorzuschlagen, erstellen Sie bitte einen neuen <a href="https://github.com/xbgmsharp/piwigo-videojs/issues" target="_blank">issue</a>.';
-$lang['INTRO_THUMB'] = 'erzeugt Miniaturbilder mit <a href=„http://www.ffmpeg.org“ target=„_blank“>FFmpeg</a> (falls verfügbar)';
-$lang['INTRO_VIDEOJS'] = 'fügt den quelloffenen HTML5-Video-Player <a href=„http://www.videojs.com/“ target=„_blank“>VideoJS</a> hinzu';
+$lang['INTRO_METADATA'] = 'extrahiert Metadaten mit <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="https://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo</a> oder <a href="https://www.ffmpeg.org" target="_blank">FFprobe</a> (falls verfügbar)';
+$lang['INTRO_SUPPORT'] = 'Siehe dazu die <a href="https://github.com/xbgmsharp/piwigo-videojs/wiki" target="_blank">Plugin-Dokumentation</a> für zusätzliche Informationen und sehen Sie sich die <a href="https://piwigo.org/forum/" target="_blank">Foren</a> an.<br/>Um Fehler zu melden und neue Funktionen vorzuschlagen, erstellen Sie bitte ein neues <a href="https://github.com/xbgmsharp/piwigo-videojs/issues" target="_blank">Ticket</a>.';
+$lang['INTRO_THUMB'] = 'erzeugt Miniaturbilder mit <a href="https://www.ffmpeg.org" target="_blank">FFmpeg</a> (falls verfügbar)';
+$lang['INTRO_VIDEOJS'] = 'fügt den quelloffenen HTML5-Video-Player <a href="https://videojs.com/" target="_blank">VideoJS</a> hinzu';
 $lang['SYNC_DELETE_DESC'] = 'Nützlich für Videos, die keine Orientierungsmetadaten enthalten und die mit einem VideoJS-Player in Verbindung mit dem videojs-zoomrotate-Plugin angezeigt werden. Das Video und sein Poster bleiben unangetastet. Nur der in der Datenbank gespeicherte Orientierungsparameter wird aktualisiert.';
 $lang['SYNC_DURATION_ERROR'] = 'unbekannte Dauer, das Plakat kann nicht erstellt werden';
 $lang['SYNC_DURATION_SHORT'] = 'zu kurze Dauer, wird das Plakat an einer anderen Stelle erstellt';
@@ -118,7 +117,6 @@ $lang['SYNC_THUMBSIZE_ERROR'] = 'Ungültige Thumbnail-Größe, Rückfall auf Sta
 $lang['SYNC_THUMB_ERROR'] = 'FFmpeg konnte die Thumbnails nicht erzeugen, prüfen Sie die Logs und versuchen Sie es manuell';
 $lang['POSTER'] = 'Poster';
 $lang['POSTER_ERROR'] = 'FFmpeg konnte das Poster nicht erstellen, prüfen Sie die Protokolle und versuchen Sie es manuell';
-$lang['SYNC_DATABASE'] = 'us der Datenbank extrahierte Metadaten';
 $lang['DIR_NOT_WRITABLE'] = 'Verzeichnis ohne Schreibzugriff';
 $lang['FILE_NOT_READABLE'] = 'Datei nicht lesbar';
 $lang['METADATA_COUNT'] = 'Anzahl der Metadatenelemente:';

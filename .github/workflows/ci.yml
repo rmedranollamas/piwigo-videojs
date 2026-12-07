@@ -1,0 +1,272 @@
+name: piwigo-videojs CI
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  php-lint-and-unit:
+    name: PHP Lint & Unit/Regression (PHP ${{ matrix.php-version }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.1', '8.2', '8.3', '8.4']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP ${{ matrix.php-version }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: gd, simplexml, mbstring, json
+          tools: composer:v2
+
+      - name: Lint all PHP files with strict E_ALL
+        run: |
+          find . \( -path ./vendor -o -path ./.git \) -prune -o -name '*.php' -print0 \
+            | xargs -0 -n1 php -d display_errors=1 -d error_reporting=-1 -l
+
+      - name: Verify standalone zero-Composer PSR-4 autoloader
+        run: |
+          php -d display_errors=1 -d error_reporting=-1 <<'PHP'
+          <?php
+          declare(strict_types=1);
+
+          define('PHPWG_ROOT_PATH', getcwd() . '/');
+          require getcwd() . '/include/autoload.php';
+
+          $srcRoot = getcwd() . '/src';
+          $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($srcRoot));
+          $loaded = 0;
+
+          foreach ($it as $file) {
+              if (!$file->isFile() || $file->getExtension() !== 'php' || $file->getFilename() === 'index.php') {
+                  continue;
+              }
+              $rel = substr($file->getPathname(), strlen($srcRoot) + 1, -4);
+              $fqcn = 'PiwigoVideoJs\\' . str_replace(DIRECTORY_SEPARATOR, '\\', $rel);
+              if (!class_exists($fqcn) && !interface_exists($fqcn) && !enum_exists($fqcn)) {
+                  fwrite(STDERR, "Standalone autoloader failed to load {$fqcn}\n");
+                  exit(1);
+              }
+              $loaded++;
+          }
+
+          if ($loaded === 0) {
+              fwrite(STDERR, "No PSR-4 symbols discovered under src/\n");
+              exit(1);
+          }
+
+          echo "Standalone zero-Composer autoloader verified {$loaded} PSR-4 symbols cleanly.\n";
+          PHP
+
+      - name: Install Composer dev dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run PHPUnit suite (Unit + Regression)
+        run: vendor/bin/phpunit --display-warnings --display-deprecations
+
+  phpstan:
+    name: PHPStan Level 8 Static Analysis
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: gd, simplexml, mbstring, json
+          tools: composer:v2
+
+      - name: Install Composer dev dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run PHPStan Level 8
+        run: vendor/bin/phpstan analyse --no-progress
+
+  js-assets:
+    name: JavaScript Syntax Validation (Node 22)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate CSP-safe JS assets
+        run: node --check assets/vjs-player.js && node --check assets/vjs-admin.js
+
+  security-and-quality-gates:
+    name: Security, Template/CSP/CSRF, Bloat & Duplication Gates
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP 8.3 (for Zend tokenizer)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run security and quality gates
+        run: python3 scripts/ci_security_and_quality_gates.py
+
+  i18n-validation:
+    name: 31-Locale i18n Validation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run 31-locale i18n audit gate
+        run: python3 scripts/ci_audit_i18n.py
+
+  media-cli-integration:
+    name: Live Media CLI Integration (FFmpeg, MediaInfo, ExifTool)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: gd, simplexml, mbstring, json
+
+      - name: Install media CLI toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg mediainfo libimage-exiftool-perl
+
+      - name: Generate synthetic 2-second test MP4
+        run: |
+          mkdir -p /tmp/vjs-ci-media/pwg_representative
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i color=c=blue:s=320x240:d=2:r=25 \
+            -f lavfi -i sine=frequency=440:duration=2 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest \
+            /tmp/vjs-ci-media/sample.mp4
+
+      - name: Verify ProcessRunner, CompositeMetadataExtractor & PosterExtractor end-to-end
+        run: |
+          php -d display_errors=1 -d error_reporting=-1 <<'PHP'
+          <?php
+          declare(strict_types=1);
+
+          define('PHPWG_ROOT_PATH', getcwd() . '/');
+          require getcwd() . '/include/autoload.php';
+
+          use PiwigoVideoJs\Config\SyncOptions;
+          use PiwigoVideoJs\Metadata\CompositeMetadataExtractor;
+          use PiwigoVideoJs\Security\ProcessRunner;
+          use PiwigoVideoJs\Sync\PosterExtractor;
+
+          $videoPath = '/tmp/vjs-ci-media/sample.mp4';
+          $outputDir = '/tmp/vjs-ci-media/pwg_representative';
+
+          // 1. Live tool discovery
+          $discovered = ProcessRunner::discoverTools([]);
+          foreach (['ffmpeg', 'ffprobe', 'mediainfo', 'exiftool'] as $tool) {
+              if (!isset($discovered['binaries'][$tool]) || !is_string($discovered['binaries'][$tool])) {
+                  fwrite(STDERR, "Failed to discover {$tool} binary\n");
+                  exit(1);
+              }
+          }
+          if ($discovered['warnings'] !== []) {
+              fwrite(STDERR, "Unexpected discoverTools warnings: " . implode('; ', $discovered['warnings']) . "\n");
+              exit(1);
+          }
+
+          // 2. Live multi-tool metadata extraction
+          $extractor = CompositeMetadataExtractor::fromBinaries($discovered['binaries']);
+          $diag = $extractor->extractWithDiagnostics($videoPath);
+          if ($diag['errors'] !== []) {
+              fwrite(STDERR, "Metadata extraction errors: " . implode('; ', $diag['errors']) . "\n");
+              exit(1);
+          }
+          if ($diag['usedTools'] !== ['ffprobe', 'exiftool', 'mediainfo']) {
+              fwrite(STDERR, "Expected all 3 extractors, got: " . implode(', ', $diag['usedTools']) . "\n");
+              exit(1);
+          }
+          $meta = $diag['metadata'];
+          if ($meta->width !== 320 || $meta->height !== 240) {
+              fwrite(STDERR, "Unexpected video dimensions: {$meta->width}x{$meta->height}\n");
+              exit(1);
+          }
+          if ($meta->durationSeconds === null || $meta->durationSeconds < 1.5 || $meta->durationSeconds > 2.5) {
+              fwrite(STDERR, "Unexpected video duration: " . var_export($meta->durationSeconds, true) . "\n");
+              exit(1);
+          }
+
+          // 3. Live atomic poster extraction + GD film-frame overlay
+          $options = new SyncOptions(
+              poster: true,
+              postersec: 1.0,
+              output: 'jpg',
+              posteroverlay: true,
+              simulate: false,
+          );
+          $posterExtractor = new PosterExtractor();
+          $posterRes = $posterExtractor->extractAtomic(
+              $discovered['binaries']['ffmpeg'],
+              $videoPath,
+              $outputDir,
+              'sample',
+              $meta->durationSeconds,
+              $options,
+          );
+          if (!$posterRes['ok'] || $posterRes['path'] === null || !is_file($posterRes['path'])) {
+              fwrite(STDERR, "Poster extraction failed: " . implode('; ', $posterRes['errors']) . "\n");
+              exit(1);
+          }
+          $imgInfo = getimagesize($posterRes['path']);
+          if (!is_array($imgInfo) || $imgInfo[0] <= 320 || $imgInfo[1] <= 240) {
+              fwrite(STDERR, "Invalid overlaid poster image dimensions\n");
+              exit(1);
+          }
+
+          echo sprintf(
+              "Live media CLI integration PASS: tools=%s, video=%dx%d %.2fs, poster=%s (%dx%d, %d bytes)\n",
+              implode(',', $diag['usedTools']),
+              $meta->width,
+              $meta->height,
+              $meta->durationSeconds,
+              basename($posterRes['path']),
+              $imgInfo[0],
+              $imgInfo[1],
+              filesize($posterRes['path'])
+          );
+          PHP

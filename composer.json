@@ -21,6 +21,15 @@
         }
     },
     "scripts": {
-        "test": "phpunit --display-warnings --display-deprecations"
+        "lint": "find . \\( -path ./vendor -o -path ./.git \\) -prune -o -name '*.php' -print0 | xargs -0 -n1 php -d display_errors=1 -d error_reporting=-1 -l",
+        "phpstan": "phpstan analyse --no-progress",
+        "test": "phpunit --display-warnings --display-deprecations",
+        "ci": [
+            "@lint",
+            "@phpstan",
+            "@test",
+            "python3 scripts/ci_security_and_quality_gates.py",
+            "python3 scripts/ci_audit_i18n.py"
+        ]
     }
 }

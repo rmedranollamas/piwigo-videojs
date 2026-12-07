@@ -21,9 +21,9 @@
 // | USA.                                                                  |
 // +-----------------------------------------------------------------------+
 $lang['INTRO_CONFIG'] = 'Ce plugin:';
-$lang['INTRO_VIDEOJS'] = 'ajoute un lecteur HTML5 open source <a href="http://www.videojs.com/" target="_blank">VideoJS</a>';
-$lang['INTRO_METADATA'] = 'extrait les métadonnées avec <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="http://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo</a> ou <a href="http://www.ffmpeg.org" target="_blank">FFprobe</a> (si disponible)';
-$lang['INTRO_THUMB'] = 'produit des vignettes avec <a href="http://www.ffmpeg.org" target="_blank">FFmpeg</a> (si disponible)';
+$lang['INTRO_VIDEOJS'] = 'ajoute un lecteur HTML5 open source <a href="https://videojs.com/" target="_blank">VideoJS</a>';
+$lang['INTRO_METADATA'] = 'extrait les métadonnées avec <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="https://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo</a> ou <a href="https://www.ffmpeg.org" target="_blank">FFprobe</a> (si disponible)';
+$lang['INTRO_THUMB'] = 'produit des vignettes avec <a href="https://www.ffmpeg.org" target="_blank">FFmpeg</a> (si disponible)';
 $lang['INTRO_SUPPORT'] = 'Reportez-vous à la <a href="https://github.com/xbgmsharp/piwigo-videojs/wiki" target="_blank">documentation du plugin</a> pour de plus amples informations et consultez les <a href="https://piwigo.org/forum/" target="_blank">forums</a> si vous rencontrez des problèmes.<br/>Pour signaler des bogues et suggérer de nouvelles fonctionnalités, veuillez créer une nouvelle <a href="https://github.com/xbgmsharp/piwigo-videojs/issues" target="_blank">issue</a>.';
 
 $lang['STATS'] = 'Statistiques';
@@ -35,13 +35,13 @@ $lang['VIDEOS_GEOTAGGED'] = 'vidéo(s) géolocalisée(s) dans votre galerie';
 
 $lang['HTML5'] = 'Réglages HTML5';
 $lang['PRELOAD'] = 'Préchargement :';
-$lang['PRELOAD_DESC'] = 'The preload attribute informs the browser whether or not the video data should begin downloading as soon as the video tag is loaded.';
+$lang['PRELOAD_DESC'] = 'L\'attribut de préchargement indique au navigateur si les données vidéo doivent commencer à être téléchargées dès le chargement de la balise vidéo.';
 $lang['CONTROLS'] = 'Contrôles :';
 $lang['CONTROLS_DESC'] = 'L\'option de contrôles autorise ou non l\'utilisateur à interagir avec les éléments de contrôle.';
 $lang['AUTOPLAY'] = 'Lecture automatique';
 $lang['AUTOPLAY_DESC'] = 'Si la lecture automatique est activée, la vidéo démarrera aussitôt la page téléchargée (sans action de la part de l\'utilisateur). NON SUPPORTE PAR LES TERMINAUX APPLE.';
 $lang['LOOP'] = 'Répétition :';
-$lang['LOOP_DESC'] = 'The loop attribute causes the video to start over as soon as it ends.';
+$lang['LOOP_DESC'] = 'L\'attribut de répétition fait redémarrer la vidéo dès qu\'elle se termine.';
 $lang['VOLUME'] = 'Volume :';
 $lang['VOLUME_DESC'] = 'L\'option de volume positionne le niveau du volume. 0 son coupé, 1 son au maximum, 0.5 son à la moitié.';
 $lang['LANGUAGE'] = 'Langue :';
@@ -57,13 +57,13 @@ $lang['PLAYER_DESC'] = 'Sélectionner le type et la version du lecteur.';
 
 $lang['VIDEOJS_SETTINGS'] = 'Réglages VideoJS';
 $lang['SKIN'] = 'Style';
-$lang['SKIN_DESC'] = 'Sélectionne un style à appliquer au lecteur ou <a href="http://designer.videojs.com/" target="_blank">créer votre propre style</a>.';
+$lang['SKIN_DESC'] = 'Sélectionne un style à appliquer au lecteur ou <a href="https://videojs.com/guides/skins/" target="_blank">créer votre propre style</a>.';
 $lang['CUSTOMCSS'] = 'Custom CSS';
-$lang['CUSTOMCSS_DESC'] = 'Custom CSS a copier coller depuis le site web de <a href="http://www.videojs.com/" target="_blank">VideoJS</a>.';
+$lang['CUSTOMCSS_DESC'] = 'Custom CSS a copier coller depuis le site web de <a href="https://videojs.com/" target="_blank">VideoJS</a>.';
 $lang['HEIGHT'] = 'Hauteur max';
 $lang['HEIGHT_DESC'] = 'L\'attribut hauteur max désigne la hauteur maximum affichée pour la vidéo. Si la hauteur de la vidéo dépasse cette taille, elle sera réduit à cette limite.';
 $lang['UPSCALE'] = 'Upscale';
-$lang['UPSCALE_DESC'] = 'Si la taille de la video est plus petite que le parametre max width, la video sera agrandi aux dimension de max width.';
+$lang['UPSCALE_DESC'] = 'Si la hauteur de la vidéo est plus petite que le paramètre hauteur max, la vidéo sera agrandie à la hauteur max.';
 $lang['ZOOMROTATE'] = 'Tourne, adapte :';
 $lang['ZOOMROTATE_DESC'] = 'Tourne et adapte la vidéo quand cela est possible, utilise la métadonnée rotation.';
 $lang['THUMBNAILS'] = 'Miniatures :';
@@ -90,8 +90,7 @@ $lang['DIR_NOT_WRITABLE'] = 'répertoire sans accès en écriture';
 
 $lang['SYNC_METADATA'] = 'Meta-données';
 $lang['METADATA_COUNT'] = 'Nombre de méta-données :';
-$lang['SYNC_DATABASE'] = 'Méta-données extraites de la base de données';
-$lang['SYNC_REQUIRE'] = 'Requiert <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="http://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo</a> ou <a href="http://www.ffmpeg.org" target="_blank">FFprobe</a> :';
+$lang['SYNC_REQUIRE'] = 'Requiert <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="https://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo</a> ou <a href="https://www.ffmpeg.org" target="_blank">FFprobe</a> :';
 $lang['SYNC_METADATA_DESC'] = 'Remplacera les informations en base de données par les méta-données de la vidéo. ';
 $lang['SYNC_METADATA_ERROR'] = 'Les métadonnées ne peuvent pas être récupérées car ExifTool, FFprobe ou MediaInfo ne sont pas installés ou leurs chemins d\'accès sont incorrects.';
 $lang['SYNC_MEDIAINFO_ERROR'] = 'Les métadonnées ne peuvent pas être récupérées avec MediaInfo car la bibliothèque XML n\'est pas installée.';
@@ -106,7 +105,7 @@ $lang['SYNC_REPRESENTATIVES_DESC'] = 'Pour chaque vidéo, met à jour les inform
 $lang['SYNC_POSTER_TITLE'] = 'Affiches pour la galerie photo';
 $lang['SYNC_POSTER'] = 'Créer des affiches à la position en secondes :';
 $lang['SYNC_POSTER_DESC'] = 'Crée une affiche à partir de la vidéo à la position spécifiée en secondes. ';
-$lang['SYNC_POSTER_REQUIRE'] = 'Requiert <a href="http://www.ffmpeg.org" target="_blank">FFmpeg</a> :';
+$lang['SYNC_POSTER_REQUIRE'] = 'Requiert <a href="https://www.ffmpeg.org" target="_blank">FFmpeg</a> :';
 $lang['SYNC_POSTER_ERROR'] = 'La création de posters et de vignettes est désactivée car FFmpeg n\'est pas installé ou son chemin d\'accès est incorrect.';
 $lang['SYNC_POSTEROVERWRITE'] = 'Remplacer les affiches existantes';
 $lang['SYNC_POSTEROVERWRITE_DESC'] = 'Remplace les affiches existantes par les nouvelles. Si décoché cela sera actif uniquement pour les prochaines vidéos ajoutées. ';
@@ -132,4 +131,3 @@ $lang['VIDEOS_ALL'] = 'Toutes les vidéos';
 $lang['VIDEOS_W_POSTER'] = 'Toutes les vidéos avec affiche';
 $lang['VIDEOS_WO_POSTER'] = 'Toutes les vidéos sans affiche';
 $lang['VIDEOS_METADATA_POSTERS'] = 'Meta-données et posters des vidéos';
-?>

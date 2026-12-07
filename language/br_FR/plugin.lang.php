@@ -28,4 +28,3 @@ $lang['AUTOPLAY'] = 'Loc\'hañ emgefreek';
 $lang['CUSTOMCSS'] = 'Follenn stil CSS personelaet';
 
 $lang['SYNC_ERRORS'] = 'Fazioù';
-?>

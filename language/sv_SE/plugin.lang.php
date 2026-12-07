@@ -20,7 +20,7 @@
 // | Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, |
 // | USA.                                                                  |
 // +-----------------------------------------------------------------------+
-$lang['CUSTOMCSS_DESC'] = 'Custom CSS att klippa och klistra från <a href="http://www.videojs.com/" target="_blank">VideoJS webbsidan</a>.';
+$lang['CUSTOMCSS_DESC'] = 'Custom CSS att klippa och klistra från <a href="https://videojs.com/" target="_blank">VideoJS webbsidan</a>.';
 $lang['WATERMARK'] = 'Vattenmärkning';
 $lang['WATERMARK_DESC'] = 'Vattenmärk videon';
 $lang['ZOOMROTATE'] = 'Zoom och rotation';
@@ -36,7 +36,7 @@ $lang['LOOP_DESC'] = 'Gör så att videon börjar om från början när den komm
 $lang['PRELOAD'] = 'Förladda';
 $lang['PRELOAD_DESC'] = 'Informerar webbläsaren att den ska börja ladda ner videon direkt när sidan laddas.';
 $lang['SKIN'] = 'Skal';
-$lang['SKIN_DESC'] = 'Välj vilken stil du vill att spelaren ska ha eller <a href="http://designer.videojs.com/" target="_blank">designa ditt eget skal</a>.';
+$lang['SKIN_DESC'] = 'Välj vilken stil du vill att spelaren ska ha eller <a href="https://videojs.com/guides/skins/" target="_blank">designa ditt eget skal</a>.';
 $lang['THUMBNAILS'] = 'Tumnaglar';
 $lang['THUMBNAILS_DESC'] = 'Visar tumnaglar över förloppsindikatorn.';
 $lang['UPSCALE'] = 'Skala upp';
@@ -81,9 +81,9 @@ $lang['SYNC_INTRO'] = 'Synkronisering av metadata och skapande av miniatyrbilder
 $lang['SYNC_METADATA'] = 'Metadata';
 $lang['SYNC_METADATA_ADDED'] = 'film(er) med metadata tillagd';
 $lang['SYNC_POSTERS_NEW'] = 'affisch(er) skapad(e)';
-$lang['SYNC_POSTER_REQUIRE'] = 'Kräver <a href="http://www.ffmpeg.org" target="_blank">FFmpeg</a>';
+$lang['SYNC_POSTER_REQUIRE'] = 'Kräver <a href="https://www.ffmpeg.org" target="_blank">FFmpeg</a>';
 $lang['SYNC_POSTER_TITLE'] = 'Affischer för fotogalleri';
-$lang['SYNC_REQUIRE'] = 'Kräver <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="http://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo </a> eller <a href="http://www.ffmpeg.org" target="_blank">FFprobe</a>';
+$lang['SYNC_REQUIRE'] = 'Kräver <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="https://mediaarea.net/en/MediaInfo" target="_blank">MediaInfo </a> eller <a href="https://www.ffmpeg.org" target="_blank">FFprobe</a>';
 $lang['SYNC_RESULTS'] = 'Synkroniseringsresultat';
 $lang['SYNC_THUMB'] = 'VideoJS miniatyrbilder';
 $lang['SYNC_THUMBSIZE_ERROR'] = 'Ogiltig miniatyrstorlek, återgå till standardvärdet på 120 px';
@@ -97,10 +97,10 @@ $lang['VIDEOS_GEOTAGGED'] = 'geotaggade filmer i ditt galleri';
 $lang['DIR_NOT_WRITABLE'] = 'katalog utan skrivåtkomst';
 $lang['FILE_NOT_READABLE'] = 'filen ej läsbar';
 $lang['INTRO_CONFIG'] = 'Detta plugin:';
-$lang['INTRO_METADATA'] = 'extraherar metadata med <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="http://mediaarea.net/en/MediaInfo" target="_blank" >MediaInfo</a> eller <a href="http://www.ffmpeg.org" target="_blank">FFprobe</a> (om tillgängligt)';
-$lang['INTRO_SUPPORT'] = 'Se <a href="https://github.com/xbgmsharp/piwigo-videojs/wiki" target="_blank">plugindokumentationen</a> för ytterligare information och titta på <a href="https: //piwigo.org/forum/" target="_blank">forum</a> om du stöter på några problem.<br/>För att rapportera buggar och föreslå nya funktioner, skapa ett nytt <a href="https:/ /github.com/xbgmsharp/piwigo-videojs/issues" target="_blank">problem</a>.';
-$lang['INTRO_THUMB'] = 'producerar miniatyrer med <a href="http://www.ffmpeg.org" target="_blank">FFmpeg</a> (om tillgängligt)';
-$lang['INTRO_VIDEOJS'] = 'lägger till HTML5-videospelaren med öppen källkod <a href="http://www.videojs.com/" target="_blank">VideoJS</a>';
+$lang['INTRO_METADATA'] = 'extraherar metadata med <a href="https://exiftool.org" target="_blank">ExifTool</a>, <a href="https://mediaarea.net/en/MediaInfo" target="_blank" >MediaInfo</a> eller <a href="https://www.ffmpeg.org" target="_blank">FFprobe</a> (om tillgängligt)';
+$lang['INTRO_SUPPORT'] = 'Se <a href="https://github.com/xbgmsharp/piwigo-videojs/wiki" target="_blank">plugindokumentationen</a> för ytterligare information och titta på <a href="https://piwigo.org/forum/" target="_blank">forum</a> om du stöter på några problem.<br/>För att rapportera buggar och föreslå nya funktioner, skapa ett nytt <a href="https://github.com/xbgmsharp/piwigo-videojs/issues" target="_blank">problem</a>.';
+$lang['INTRO_THUMB'] = 'producerar miniatyrer med <a href="https://www.ffmpeg.org" target="_blank">FFmpeg</a> (om tillgängligt)';
+$lang['INTRO_VIDEOJS'] = 'lägger till HTML5-videospelaren med öppen källkod <a href="https://videojs.com/" target="_blank">VideoJS</a>';
 $lang['METADATA'] = 'Metadata';
 $lang['METADATA_COUNT'] = 'Antal metadata objekt:';
 $lang['METADATA_FILE'] = 'Visa fil:';
@@ -109,7 +109,6 @@ $lang['PLAYER_TYPE'] = 'Typ:';
 $lang['POSTER'] = 'Affisch';
 $lang['POSTER_ERROR'] = 'FFmpeg kunde inte generera affischen, kontrollera loggar och försök manuellt';
 $lang['STATS'] = 'Statistik';
-$lang['SYNC_DATABASE'] = 'Metadata extraherad från databasen';
 $lang['SYNC_DELETE'] = 'Ta bort VideoJS-miniatyrer och extra videokällor';
 $lang['SYNC_DELETE_ASK'] = 'Är du säker? Extra videokällor och VideoJS-miniatyrer kommer att raderas.';
 $lang['SYNC_DELETE_DESC'] = 'Användbar för videor som inte inkluderar orienteringsmetadata och som visas med en VideoJS-spelare i samband med plugin-programmet videojs-zoomrotate. Videon och dess affisch förblir orörda. Endast orienteringsparametern som är lagrad i databasen uppdateras.';

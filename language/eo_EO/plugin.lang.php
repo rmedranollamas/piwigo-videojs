@@ -24,7 +24,7 @@ $lang['PRELOAD'] = 'Antaŭalŝuto';
 $lang['CONTROLS'] = 'Kontroloj';
 $lang['AUTOPLAY'] = 'Memstarto';
 $lang['LOOP'] = 'Iteracio';
-$lang['LOOP_DESC'] = 'La eco "iteracio" igas la videon rekomenciĝi ekde ĝi finiĝas.';
+$lang['LOOP_DESC'] = 'La eco “iteracio” igas la videon rekomenciĝi ekde ĝi finiĝas.';
 $lang['LANGUAGE'] = 'Lingvaĵo';
 $lang['LANGUAGE_DESC'] = 'Selektu la lingvon de la legilo.';
 
