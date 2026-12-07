@@ -66,4 +66,5 @@ if (isset($sync_options) && is_array($sync_options)) {
 	}
 	$vjsConfForDeps = (isset($conf) && is_array($conf)) ? $conf : [];
 	vjs_discover_sync_dependencies($vjsConfForDeps, $sync_options, $warnings);
+	unset($vjsConfForDeps);
 }

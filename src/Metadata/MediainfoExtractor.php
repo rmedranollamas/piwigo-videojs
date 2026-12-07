@@ -206,7 +206,7 @@ final class MediainfoExtractor implements MetadataExtractorInterface
                 return ['metadata' => new VideoMetadata(), 'warnings' => $warnings, 'errors' => $errors];
             } elseif (
                 $xmlVersion !== ''
-                && !in_array($xmlVersion, ['0.1', '0.2', '2.0'], true)
+                && !in_array($xmlVersion, ['0.2', '2.0'], true)
                 && version_compare($xmlVersion, '0.7.64', '<')
             ) {
                 $errors[] = 'Please use at least MediaInfo version 0.7.64 or higher, not ' . $xmlVersion . '.';

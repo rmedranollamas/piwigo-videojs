@@ -10,19 +10,19 @@
     FORM.properties SPAN.property {
       width:150px;
     }
-	.range-input {
-	  position: relative; height: 10px; border: none; padding: 0;
-	  background-color: rgb(204, 204, 204);
-	  cursor: pointer;
-	}
-	input[type=range]:active::-moz-range-thumb {
-	  cursor: pointer;
-	  background:orange;
-	}
-	input[type=range]:active::-webkit-slider-thumb {
-	  background:orange;
-	  cursor: pointer;
-	}
+    .range-input {
+      position: relative; height: 10px; border: none; padding: 0;
+      background-color: rgb(204, 204, 204);
+      cursor: pointer;
+    }
+    input[type=range]:active::-moz-range-thumb {
+      cursor: pointer;
+      background:orange;
+    }
+    input[type=range]:active::-webkit-slider-thumb {
+      background:orange;
+      cursor: pointer;
+    }
   {/literal}
 </style>
 {/html_head}
@@ -48,7 +48,7 @@
   </ul>
 </div>
 
-<form method="post" action="" class="properties" oninput="volumelevelValue.value=vjs_volume.value">
+<form method="post" action="" class="properties">
 	<input type="hidden" name="pwg_token" value="{$PWG_TOKEN|escape:'html'}"/>
 	<fieldset>
 		<legend>{'HTML5'|@translate}</legend>
@@ -82,7 +82,6 @@
 				<label><span class="property">{'VOLUME'|@translate}</span></label>
 				<input class="range-input" type="range" id="vjs_volume" name="vjs_volume" value="{$volume|escape:'html'}" min="0" max="1" step="0.1"/>
 				<output name="volumelevelValue" for="vjs_volume">{$volume|escape:'html'}</output>
-				<!-- <label><input type="text" name="vjs_volume" value="1" placeholder="1"/></label> -->
 				<a class="icon-info-circled-1" title="{'VOLUME_DESC'|@translate|escape:'html'}"></a>
 			</li>
 			<li>
@@ -112,7 +111,7 @@
 		<ul>
 			<li>
 				<label><span class="property">{'PLAYER_TYPE'|@translate}</span></label>
-				<select name="vjs_player" id="vjs_player" onchange="player_toggle(this);">
+				<select name="vjs_player" id="vjs_player">
 					{html_options options=$AVAILABLE_PLAYERS selected=$player}
 				</select>
 				<a class="icon-info-circled-1" title="{'PLAYER_DESC'|@translate|escape:'html'}"></a>
@@ -158,51 +157,13 @@
 				&nbsp;<label><input type="radio" name="vjs_zoomrotate" value="false" {if not $plugins.zoomrotate}checked="checked"{/if}/> {'No'|@translate}</label>
 				<a class="icon-info-circled-1" title="{'ZOOMROTATE_DESC'|@translate|escape:'html'}"></a>
 			</li>
-			<li>
-				<label><span class="property">{'THUMBNAILS'|@translate}</span></label>
-				<label><input type="radio" name="vjs_thumbnails" value="true" {if $plugins.thumbnails}checked="checked"{/if}/> {'Yes'|@translate}</label>
-				&nbsp;<label><input type="radio" name="vjs_thumbnails" value="false" {if not $plugins.thumbnails}checked="checked"{/if}/> {'No'|@translate}</label>
-				<a class="icon-info-circled-1" title="{'THUMBNAILS_DESC'|@translate|escape:'html'}"></a>
-			</li>
-			<li>
-				<label><span class="property">{'WATERMARK'|@translate}</span></label>
-				<label><input type="radio" name="vjs_watermark" value="true" {if $plugins.watermark}checked="checked"{/if}/> {'Yes'|@translate}</label>
-				&nbsp;<label><input type="radio" name="vjs_watermark" value="false" {if not $plugins.watermark}checked="checked"{/if}/> {'No'|@translate}</label>
-				<a class="icon-info-circled-1" title="{'WATERMARK_DESC'|@translate|escape:'html'}"></a>
-			</li>
-			<li>
-				<label><span class="property">{'RESOLUTION'|@translate}</span></label>
-				<label><input type="radio" name="vjs_resolution" value="true" {if $plugins.resolution}checked="checked"{/if}/> {'Yes'|@translate}</label>
-				&nbsp;<label><input type="radio" name="vjs_resolution" value="false" {if not $plugins.resolution}checked="checked"{/if}/> {'No'|@translate}</label>
-				<a class="icon-info-circled-1" title="{'RESOLUTION_DESC'|@translate|escape:'html'}"></a>
-			</li>
 		</ul>
 	</fieldset>
 	</div>
-	
+
 	<p>
 		<input class="submit" type="submit" value="{'Save Settings'|@translate|escape:'html'}" name="submit"/>
 	</p>
 </form>
 
-{literal}
-<script>
-function player_toggle()
-{
-    var select = document.getElementById("vjs_player");
-    var div = document.getElementById("player");
-    if (!select || !div) {
-        return;
-    }
-	if (select.value === "vjs-7-player.tpl")
-	{
-			div.removeAttribute("style");
-	} else {
-			div.setAttribute("style","visibility:hidden; width:0px; height:0px; display:none;");
-	}
-}
-
-window.addEventListener("load", player_toggle);
-player_toggle();
-</script>
-{/literal}
+{combine_script id='vjs-admin' load='footer' path="`$VIDEOJS_PATH`assets/vjs-admin.js"}

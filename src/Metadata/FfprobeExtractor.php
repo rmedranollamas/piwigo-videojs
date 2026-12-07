@@ -361,7 +361,7 @@ final class FfprobeExtractor implements MetadataExtractorInterface
             }
         }
 
-        // Display & sample aspect ratio (guarded against 0:0 / N:0 / 0/0 / N/0 / N/A)
+        // Display aspect ratio (guarded against 0:0 / N:0 / 0/0 / N/0 / N/A)
         if (isset($video['display_aspect_ratio']) && is_scalar($video['display_aspect_ratio']) && !is_bool($video['display_aspect_ratio'])) {
             $darStr = trim((string) $video['display_aspect_ratio']);
             if ($darStr !== '') {
@@ -369,12 +369,6 @@ final class FfprobeExtractor implements MetadataExtractorInterface
                 if ($darRatio !== null && $darRatio > 0.0) {
                     $extended['AspectRatio'] = $darStr;
                 }
-            }
-        }
-        if (isset($video['sample_aspect_ratio']) && is_scalar($video['sample_aspect_ratio']) && !is_bool($video['sample_aspect_ratio'])) {
-            $sarStr = trim((string) $video['sample_aspect_ratio']);
-            if ($sarStr !== '') {
-                MetadataFormatter::parseRational(str_replace(':', '/', $sarStr));
             }
         }
 

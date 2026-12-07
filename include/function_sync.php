@@ -150,7 +150,7 @@ if (!function_exists('vjs_run_sync')) {
 }
 
 /***************
- * Backward-compatible procedural include contract (board #51):
+ * Backward-compatible procedural include contract:
  * If $query and $sync_options are already set in caller scope, execute immediately
  * while preserving pre-existing $errors/$warnings/$infos.
  */
@@ -172,4 +172,5 @@ if (
 	$metadata = $vjsResult['metadata'];
 	$posters = $vjsResult['posters'];
 	$thumbs = $vjsResult['thumbs'];
+	unset($vjsPrevErrors, $vjsPrevWarnings, $vjsPrevInfos, $vjsResult);
 }

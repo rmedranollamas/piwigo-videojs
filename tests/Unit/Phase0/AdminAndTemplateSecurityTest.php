@@ -689,8 +689,9 @@ final class AdminAndTemplateSecurityTest extends TestCase
 
         vjs_render_media('', $GLOBALS['picture']['current']);
 
-        // Legacy vjs-5 mapped to vjs-7-player.tpl
-        self::assertStringEndsWith('/template/vjs-7-player.tpl', $GLOBALS['template']->filenames['vjs_content']);
+        // Legacy vjs-5 maps to unified template/vjs-player.tpl with engine 'videojs'
+        self::assertStringEndsWith('/template/vjs-player.tpl', $GLOBALS['template']->filenames['vjs_content']);
+        self::assertSame('videojs', $GLOBALS['template']->vars['PLAYER_ENGINE']);
         // Never uses get_gallery_home_url()
         self::assertStringStartsWith('/gallery/', $GLOBALS['template']->vars['VIDEOJS_PATH']);
         self::assertStringNotContainsString('evil-host-header.example', $GLOBALS['template']->vars['VIDEOJS_PATH']);
@@ -819,20 +820,21 @@ final class AdminAndTemplateSecurityTest extends TestCase
         self::assertStringNotContainsString('DELETE_URL', $photoTpl);
         self::assertStringNotContainsString('delete_extra=', $photoTpl);
 
-        // 2. Player templates must have ZERO unescaped {$...} interpolations (except pre-sanitized VIDEOJS_CUSTOMCSS inside <style>)
-        foreach (['template/vjs-7-player.tpl', 'template/html5-player.tpl'] as $playerTpl) {
+        // 2. Unified player template must have ZERO unescaped {$...} interpolations (except pre-sanitized VIDEOJS_CUSTOMCSS inside <style> and JSON-encoded PLAYER_CONFIG_JSON inside <script type="application/json">)
+        foreach (['template/vjs-player.tpl'] as $playerTpl) {
             $tpl = (string) file_get_contents($this->repoRoot . '/' . $playerTpl);
             self::assertStringNotContainsString('{$OPTIONS}', $tpl, "{$playerTpl} must not emit raw {\$OPTIONS}");
             self::assertStringContainsString('<style>{$VIDEOJS_CUSTOMCSS}</style>', $tpl, "{$playerTpl} must wrap VIDEOJS_CUSTOMCSS strictly inside <style>");
+            self::assertStringContainsString('<script type="application/json" id="vjs-config-{$IMAGE_ID|intval}">{$PLAYER_CONFIG_JSON}</script>', $tpl, "{$playerTpl} must wrap PLAYER_CONFIG_JSON strictly inside application/json script");
 
             preg_match_all('/\{\$[A-Za-z0-9_.\[\]\'"]+(?:\|[^}]+)?\}/', $tpl, $matches);
             self::assertNotEmpty($matches[0], "{$playerTpl} should contain Smarty interpolations");
             foreach ($matches[0] as $tag) {
-                if ($tag === '{$VIDEOJS_CUSTOMCSS}') {
-                    continue; // Verified strictly wrapped inside <style> and sanitized by VjsCssSanitizer
+                if ($tag === '{$VIDEOJS_CUSTOMCSS}' || $tag === '{$PLAYER_CONFIG_JSON}') {
+                    continue; // Strictly wrapped inside <style> (CssSanitizer) or <script type="application/json"> (JSON_HEX_*)
                 }
                 self::assertMatchesRegularExpression(
-                    '/\|(?:escape:\'html\'|string_format:"%(?:d|\.2F)")\}$/',
+                    '/\|(?:escape:\'html\'|intval|string_format:"%(?:d|\.2F)")\}$/',
                     $tag,
                     "Unescaped Smarty interpolation {$tag} found in {$playerTpl}"
                 );

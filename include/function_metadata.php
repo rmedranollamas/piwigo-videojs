@@ -155,21 +155,3 @@ if (!function_exists('formatDuration')) {
 		return \PiwigoVideoJs\Metadata\MetadataFormatter::formatDuration((float) $secs);
 	}
 }
-
-if (!function_exists('logMetadata')) {
-	// Logs arrays, sub-arrays of metadata
-	function logMetadata($prefix, $general)
-	{
-		global $logger;
-		if (!is_iterable($general) || !isset($logger) || !is_object($logger) || !method_exists($logger, 'debug')) {
-			return;
-		}
-		foreach ($general as $key => $value) {
-			if (is_array($value)) {
-				logMetadata($prefix . ' [' . $key . ']', $value);
-			} else {
-				$logger->debug($prefix . ' [' . $key . '] => ' . $value);
-			}
-		}
-	}
-}
