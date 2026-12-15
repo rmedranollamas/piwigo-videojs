@@ -38,7 +38,30 @@ $vjs_extensions = array(
 	'webmv',
 	'strm',
 );
-$conf['file_ext'] = array_merge ($conf['file_ext'], $vjs_extensions, array_map('strtoupper', $vjs_extensions) );
+// Piwigo lowercases the extension on upload and on synchronization, no need
+// to register uppercase variants (they raise warnings on Piwigo 17+)
+$conf['file_ext'] = array_values(array_unique(array_merge($conf['file_ext'], $vjs_extensions)));
+
+// Piwigo 17+ checks the real MIME type of each uploaded file against the
+// list of expected MIME types for its extension. Complete the list from the
+// core (or from the local configuration) instead of replacing it.
+$vjs_mime_types = array(
+	'ogg'   => array('audio/ogg', 'video/ogg', 'application/ogg'),
+	'ogv'   => array('video/ogg'),
+	'mp4'   => array('video/mp4'),
+	'm4v'   => array('video/x-m4v', 'video/mp4'),
+	'webm'  => array('video/webm'),
+	'webmv' => array('video/webm'), // jPlayer format name, kept for compatibility
+	'strm'  => array('text/plain'), // text file containing the URL of a stream
+);
+foreach ($vjs_mime_types as $vjs_ext => $vjs_types)
+{
+	$conf['mime_types_for_ext'][$vjs_ext] = array_values(array_unique(array_merge(
+		isset($conf['mime_types_for_ext'][$vjs_ext]) ? $conf['mime_types_for_ext'][$vjs_ext] : array(),
+		$vjs_types
+	)));
+}
+unset($vjs_mime_types, $vjs_ext, $vjs_types);
 
 // Hook on to an event to display videos as standard images
 add_event_handler('render_element_content', 'vjs_render_media', EVENT_HANDLER_PRIORITY_NEUTRAL, 2);
